@@ -1454,6 +1454,7 @@ export class App {
       if (line >= 0 || L.blockIndex !== c.blockIndex) return;
       if (!L.items.length) { if (c.offset === L.start) line = i; return; }
       const lo = L.items[0].blockOffset ?? 0, last = L.items[L.items.length - 1];
+      if (!c.lineEnd && c.offset === this.renderer.hyphenEnd(L) && layout.lines[i + 1]?.blockIndex === L.blockIndex) return;
       if (c.offset >= lo && c.offset <= (last.blockOffset ?? 0) + last.text.length) line = i;
     });
     if (line < 0) line = layout.lines.findIndex(L => L.blockIndex === c.blockIndex);
@@ -1477,7 +1478,7 @@ export class App {
     const a = this.caretAnchor;
     const hasSel = a && (a.blockIndex !== blockIndex || a.offset !== offset);
     const before = (p, q) => p.blockIndex < q.blockIndex || (p.blockIndex === q.blockIndex && p.offset <= q.offset);
-    let vmove = null;
+    let vmove = null, lineEnd = false;
 
     if ((key === 'ArrowLeft' || key === 'ArrowRight') && !extend && !mod && hasSel) {
       const edge = (key === 'ArrowLeft') === before(a, this.caret) ? a : this.caret;   // left: the earlier end, right: the later
@@ -1506,7 +1507,8 @@ export class App {
           const last = L.items[L.items.length - 1];
           blockIndex = L.blockIndex;
           offset = key === 'Home' ? (L.items[0].blockOffset ?? 0) : (last.blockOffset ?? 0) + last.text.length;
-          vmove = { caret: { blockIndex, offset }, line, x: this.renderer.caretRect(found.frame, pl, { blockIndex, offset })?.x ?? 0 };
+          lineEnd = offset === this.renderer.hyphenEnd(L);
+          vmove = { caret: { blockIndex, offset }, line, x: this.renderer.caretRect(found.frame, pl, { blockIndex, offset, lineEnd })?.x ?? 0 };
         } else if (L) offset = L.start ?? 0;
       }
     } else if (layout && layout.lines.length) {
@@ -1520,12 +1522,13 @@ export class App {
         const L = layout.lines[target];
         blockIndex = L.blockIndex;
         offset = this.renderer.offsetAtX(L, x);
+        lineEnd = offset === this.renderer.hyphenEnd(L);
         vmove = { caret: { blockIndex, offset }, line: target, x };
       }
     }
 
     this._vmove = vmove;
-    this.caret = { blockIndex, offset };
+    this.caret = { blockIndex, offset, ...(lineEnd ? { lineEnd } : {}) };
     if (!extend) this.caretAnchor = { ...this.caret };
     this.resetCaretBlink();
     this.requestDraw();

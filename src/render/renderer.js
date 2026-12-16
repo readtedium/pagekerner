@@ -694,7 +694,8 @@ export class Renderer {
       const dy = Math.max(0, top - world.y, world.y - bottom);
       if (!best || dx < best.dx || (dx === best.dx && dy < best.dy)) best = { L, dx, dy };
     }
-    return { blockIndex: best.L.blockIndex, offset: this.offsetAtX(best.L, world.x) };
+    const offset = this.offsetAtX(best.L, world.x);
+    return { blockIndex: best.L.blockIndex, offset, ...(offset === this.hyphenEnd(best.L) ? { lineEnd: true } : {}) };
   }
 
   /** Screen-space caret rectangle for a document caret position. */
@@ -705,28 +706,11 @@ export class Renderer {
     for (const L of layout.lines) {
       if (L.blockIndex !== caret.blockIndex) continue;
       if ((L.items[0]?.blockOffset ?? L.start ?? 0) <= caret.offset) past = L;
-      let x = L.x, placed = false;
-      if (!L.items.length && caret.offset === L.start) {
-        const slack = L.para?.align === 'center' ? 0.5 : L.para?.align === 'right' ? 1 : 0;
-        x = L.x + (L.targetWidth || 0) * slack; placed = true;
-      }
-      for (const it of L.items) {
-        const start = it.blockOffset ?? 0;
-        const end = start + (it.text?.length ?? 0);
-        if (caret.offset >= start && caret.offset <= end) {
-          // Within this item: find the exact glyph boundary.
-          const c = it.char;
-          const shaped = shapeRun(it.text, c);
-          const local = caret.offset - start;
-          if (local <= 0) { x = L.x + it.x; placed = true; break; }
-          if (local >= shaped.glyphs.length) { x = L.x + it.x + (it.renderWidth ?? it.w); placed = true; break; }
-          const g = shaped.glyphs[local - 1];
-          x = L.x + it.x + g.x + g.adv;
-          placed = true;
-          break;
-        }
-      }
-      if (placed) return this.caretBox(L, x);
+      // The end of a hyphenated line is also the start of the next, and the caret belongs there
+      // unless it was put at this line's end (End, or a click past the hyphen).
+      if (!caret.lineEnd && this.hyphenEnd(L) === caret.offset && layout.lines[layout.lines.indexOf(L) + 1]?.blockIndex === L.blockIndex) continue;
+      const x = this.xOnLine(L, caret.offset);
+      if (x != null) return this.caretBox(L, x);
     }
     // In the spaces a line ends with, which are not laid out: carry on past the last word.
     const last = past?.items[past.items.length - 1];
@@ -734,6 +718,33 @@ export class Renderer {
       const beyond = caret.offset - ((last.blockOffset ?? 0) + last.text.length);
       const space = Fonts.measure(' ', last.char.font, last.char.size, last.char.weight, last.char.style);
       return this.caretBox(past, past.x + last.x + (last.renderWidth ?? last.w) + Math.max(0, beyond) * space);
+    }
+    return null;
+  }
+
+  /** The block offset at which a hyphenated line breaks its word, or null for any other line. */
+  hyphenEnd(L) {
+    const last = L.items?.[L.items.length - 1];
+    return last?.isHyphen ? (last.blockOffset ?? 0) + last.text.length : null;
+  }
+
+  /** Where block offset `offset` falls on line `L` (page-local x), or null if the line does not hold it. */
+  xOnLine(L, offset) {
+    if (!L.items.length) {
+      if (offset !== L.start) return null;
+      const slack = L.para?.align === 'center' ? 0.5 : L.para?.align === 'right' ? 1 : 0;
+      return L.x + (L.targetWidth || 0) * slack;
+    }
+    for (const it of L.items) {
+      const start = it.blockOffset ?? 0;
+      if (offset < start || offset > start + (it.text?.length ?? 0)) continue;
+      // Within this item: find the exact glyph boundary.
+      const shaped = shapeRun(it.text, it.char);
+      const local = offset - start;
+      if (local <= 0) return L.x + it.x;
+      if (local >= shaped.glyphs.length) return L.x + it.x + (it.renderWidth ?? it.w);
+      const g = shaped.glyphs[local - 1];
+      return L.x + it.x + g.x + g.adv;
     }
     return null;
   }
@@ -790,10 +801,11 @@ export class Renderer {
       const s = lo.blockIndex === L.blockIndex ? Math.max(lineStart, lo.offset) : lineStart;
       const e = hi.blockIndex === L.blockIndex ? Math.min(lineEnd, hi.offset) : lineEnd;
       if (e <= s) continue;
-      const p1 = this.caretRect(f, pl, { blockIndex: L.blockIndex, offset: s });
-      const p2 = this.caretRect(f, pl, { blockIndex: L.blockIndex, offset: e });
-      if (!p1 || !p2) continue;
-      rects.push({ x: Math.min(p1.x, p2.x), y: p1.y, w: Math.abs(p2.x - p1.x), h: p1.height });
+      // Measured on this line itself: an offset at a hyphen break is on two lines.
+      const x1 = this.xOnLine(L, s), x2 = this.xOnLine(L, e);
+      if (x1 == null || x2 == null) continue;
+      const box = this.caretBox(L, x1);
+      rects.push({ x: Math.min(x1, x2), y: box.y, w: Math.abs(x2 - x1), h: box.height });
     }
     return rects;
   }
