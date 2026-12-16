@@ -26,6 +26,10 @@ with both kept in sync. Changes you type apply live, and if the code doesn't par
 and the problem is reported. A third view, *Type Styles*, lets you lock in fonts and paragraph styles without
 touching code.
 
+## How it was built
+
+**LLM disclosure:** PageKerner was mostly built with local language models, such as Qwen4, with some assistance from Claude. That goes for the code, the tests and most of this documentation. Treat it accordingly: it is experimental, so check anything that matters, such as colour and line breaks, against your own output before you send it to print.
+
 ## Try it
 
 ```
