@@ -174,19 +174,40 @@ export function composeParagraph(pItems, para, widths, opts = {}) {
   } = opts;
 
   const nodes = buildNodes(pItems, { allowHyph, lang, minChars });
+  // A line with nothing on it is still as tall as the text around it.
+  const blankChar = pItems.items.find(i => i.char)?.char;
+  const sized = lines => {
+    // Blank lines have no items to say where in the paragraph they are, so work it out from the breaks.
+    const text = (pItems.block?.runs || []).map(r => r.text || '').join('');
+    if (lines.length && /[\n\u2028]$/.test(text)) lines.push(finalizeLine([], para, lineWidthAt(lines.length), false, true));
+    let pos = 0;
+    lines.forEach((line, i) => {
+      const last = line.items[line.items.length - 1];
+      if (last) { pos = (last.blockOffset ?? 0) + last.text.length; return; }
+      if (i > 0) { const nl = text.slice(pos).search(/[\n\u2028]/); if (nl >= 0) pos += nl + 1; }
+      line.start = pos;
+    });
+    for (const line of lines) {
+      if (line.items.length || !blankChar) continue;
+      const size = effectiveSize(blankChar);
+      const m = Fonts.metrics(blankChar.font, size, blankChar.weight, blankChar.style);
+      Object.assign(line, { maxSize: size, ascent: m.ascent, descent: m.descent, capHeight: m.capHeight, domChar: blankChar, leading: leadingPt(para, blankChar) });
+    }
+    return lines;
+  };
   const lineWidthAt = idx => (idx === 0 ? firstWidth : widths);
   const justify = para.align === 'justify';
 
   if (composer === 'single-line') {
-    return greedyBreak(nodes, para, lineWidthAt, justify);
+    return sized(greedyBreak(nodes, para, lineWidthAt, justify));
   }
   // Typst only runs the paragraph optimiser for justified text;
   // ragged/centred setting is greedy first-fit. Matching that keeps break
   // points identical to the export.
   if (!justify) {
-    return greedyBreak(nodes, para, lineWidthAt, false);
+    return sized(greedyBreak(nodes, para, lineWidthAt, false));
   }
-  return optimalBreak(nodes, para, lineWidthAt, justify);
+  return sized(optimalBreak(nodes, para, lineWidthAt, justify));
 }
 
 /** Convert measured items into box / glue / discretionary / penalty nodes. */
@@ -208,8 +229,14 @@ function buildNodes(pItems, { allowHyph, lang, minChars }) {
     }
     const chars = it.char;
     const clean = it.text.replace(new RegExp(SOFT_HYPHEN, 'g'), '');
-    const pts = (allowHyph && chars.hyphenate !== false && clean.length >= minChars * 2)
-      ? hyphenPoints(clean, chars.lang || lang, minChars, minChars) : [];
+    // As Typst does: hyphenate the letters, not the punctuation stuck to them, and allow two letters
+    // before the break but three after it.
+    const pts = [];
+    if (allowHyph && chars.hyphenate !== false) {
+      for (const m of clean.matchAll(/[\p{L}']+/gu)) {
+        for (const p of hyphenPoints(m[0], chars.lang || lang, Math.max(2, minChars - 1), minChars)) pts.push(m.index + p);
+      }
+    }
     const softIdx = [...it.text].reduce((a, c, i) => (c === SOFT_HYPHEN ? (a.push(i), a) : a), []);
     const allPts = [...new Set([...pts, ...softIdx])].sort((a, b) => a - b);
 
@@ -348,7 +375,8 @@ function optimalBreak(nodes, para, lineWidthAt, justify) {
       const d = nodes[b - 1];
       items.push({ ...d.item, kind: 'word', text: '-', w: d.hyphenWidth, isHyphen: true, offset: d.offset, ...(d.bo != null ? { blockOffset: d.bo, runOffset: d.ro } : {}) });
     }
-    const isLast = li === segs.length - 1;
+    // A line ended by an explicit break is not stretched to the measure.
+    const isLast = li === segs.length - 1 || slice.some(nd => nd.type === 'forced');
     lines.push(finalizeLine(items, para, lineWidthAt(li), justify && !isLast, isLast));
   }
   return lines;
@@ -371,28 +399,45 @@ function greedyBreak(nodes, para, lineWidthAt, justify) {
     cur = []; w = 0; lineIdx++;
   };
 
-  for (let j = 0; j < nodes.length; j++) {
-    const nd = nodes[j];
-    if (nd.type === 'forced') { emit(true, null); continue; }
-    if (nd.type === 'glue') {
-      if (!cur.length) continue;
-      if (w + nd.w > lineWidthAt(lineIdx)) { emit(false, null); continue; }
-      cur.push(nd); w += nd.w; continue;
-    }
-    if (nd.type === 'disc') {
-      if (w + nd.hyphenWidth <= lineWidthAt(lineIdx)) {
-        // Prefer breaking here only if the rest of the word would not fit.
-        let restW = 0;
-        for (let k = j + 1; k < nodes.length; k++) {
-          if (nodes[k].type === 'box') restW += nodes[k].w; else break;
-        }
-        if (w + restW > lineWidthAt(lineIdx)) { emit(false, nd); continue; }
+  // First fit, a word at a time. A "word" is everything between two spaces: its chunks and the
+  // discretionaries between them. It goes on this line whole, or is hyphenated at the latest point
+  // that fits, or moves to the next line.
+  const widthOf = list => list.reduce((sum, nd) => sum + (nd.type === 'disc' ? 0 : nd.w), 0);
+  let spaces = [];                       // glue waiting for the next word
+  const place = word => {
+    while (word.length) {
+      const before = cur.length ? w + widthOf(spaces) : 0;
+      const room = lineWidthAt(lineIdx) - before + 1e-6;
+      if (widthOf(word) <= room) break;
+      let at = -1;
+      for (let k = 0; k < word.length; k++) {
+        if (word[k].type === 'disc' && widthOf(word.slice(0, k)) + word[k].hyphenWidth <= room) at = k;
       }
-      continue;
+      // Too long even for an empty line: split at the first opportunity rather than not at all.
+      if (at < 0 && !cur.length) at = word.findIndex(nd => nd.type === 'disc');
+      if (at >= 0) {
+        cur.push(...spaces, ...word.slice(0, at).filter(nd => nd.type === 'box'));
+        spaces = [];
+        emit(false, word[at]);
+        word = word.slice(at + 1);
+      } else if (cur.length) {
+        spaces = [];
+        emit(false, null);
+      } else break;                      // unbreakable: let it overhang, as Typst does
     }
-    // box
-    if (cur.length && w + nd.w > lineWidthAt(lineIdx) && !nd.inWord) { emit(false, null); }
-    cur.push(nd); w += nd.w;
+    const boxes = word.filter(nd => nd.type === 'box');
+    cur.push(...spaces, ...boxes);
+    w += widthOf(spaces) + widthOf(boxes);
+    spaces = [];
+  };
+
+  for (let j = 0; j < nodes.length;) {
+    const nd = nodes[j];
+    if (nd.type === 'forced') { spaces = []; emit(true, null); j++; continue; }
+    if (nd.type === 'glue') { if (cur.length) spaces.push(nd); j++; continue; }
+    const word = [];
+    while (j < nodes.length && (nodes[j].type === 'box' || nodes[j].type === 'disc')) word.push(nodes[j++]);
+    place(word);
   }
   if (cur.length || !lines.length) emit(true, null);
   if (lines.length) lines[lines.length - 1].isLast = true;

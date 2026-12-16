@@ -403,7 +403,6 @@ function parseRuns(s, inherited, note, trim = false) {
       ? buf.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n')
       : buf;
     const run = { id: uid('run'), text, charStyle: null, attrs: { ...inherited } };
-    if (text.includes('\n')) run._hardBreaks = true;
     runs.push(run);
     buf = '';
   };
@@ -428,8 +427,12 @@ function parseRuns(s, inherited, note, trim = false) {
       switch (call.name) {
         case 'linebreak':
           buf = buf.replace(/[ \t]+$/, '') + '\n';
-          i = call.end;
+          i = s[call.end] === ';' ? call.end + 1 : call.end;
           continue;
+        case 'hide':
+          // `#hide[x]` is the exporter holding a blank line open; it is not text.
+          if (inner === 'x') { i = next; continue; }
+          break;
         case 'text': {
           flush();
           if (inner != null) runs.push(...parseRuns(inner, { ...inherited, ...textAttrsFromArgs(call.args) }, note));
@@ -1224,6 +1227,12 @@ function parsePageBody(body, page, ctx) {
     if (pk.blendMode) f.props.blendMode = pk.blendMode;
     if (pk.opacity != null) f.props.opacity = pk.opacity;
     if (pk.bg) BG_RECTS.add(f);
+    if (pk.polygon && f.type === 'polygon') {
+      const [w, h, sides, inset] = pk.polygon;
+      f.sides = sides; f.inset = inset;
+      // Trust the recorded size only while the vertices still fit it; hand-edited ones may not.
+      if (f.points.every(q => q.x >= -0.5 && q.y >= -0.5 && q.x <= w + 0.5 && q.y <= h + 0.5)) { f.w = w; f.h = h; }
+    }
     if (pk.override) {                       // this page's own version of a master item
       f.id = pk.override; ctx.seen.add(pk.override);
       page.frames.push(f); return;
@@ -1258,6 +1267,8 @@ function parsePageBody(body, page, ctx) {
         if (ovr) pending.override = ovr;
         if (h) pending.hash = h;
         if (/\bbg\b/.test(m[1])) pending.bg = true;
+        const poly = /\bpolygon=([\d.]+),([\d.]+),(\d+),([\d.]+)/.exec(m[1]);
+        if (poly) pending.polygon = poly.slice(1).map(Number);
       }
       i = eol < 0 ? body.length : eol + 1;
       continue;

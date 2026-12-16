@@ -8,6 +8,8 @@
  *
  * PORT=n pins the port (fails if taken); otherwise it starts at 8080 and takes the next free one.
  */
+import zlib from 'zlib';
+import { promisify } from 'util';
 import { createServer } from 'http';
 import { readFile, stat } from 'fs/promises';
 import { watch } from 'fs';
@@ -31,7 +33,28 @@ if (DEV) {
   try { watch(join(ROOT, 'index.html'), ping); } catch { /* ignore */ }
 }
 
+const brotli = promisify(zlib.brotliCompress), gzip = promisify(zlib.gzip);
+
 const LONG_CACHE = new Set(['.woff2', '.otf', '.ttf', '.icc']);
+
+// Text and uncompressed fonts shrink by half or more. Each is compressed once, on first request, and
+// kept in memory, so there are no .br files lying around to go stale. (woff2 is already compressed.)
+const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.otf', '.ttf', '.icc']);
+const packedCache = new Map();
+function compressed(file, st, accept) {
+  const enc = /\bbr\b/.test(accept) ? 'br' : 'gzip';
+  const key = `${enc}:${file}`, stamp = `${st.size}-${st.mtimeMs}`;
+  let hit = packedCache.get(key);
+  if (hit?.stamp !== stamp) {
+    const job = readFile(file).then(raw => enc === 'br'
+      ? brotli(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+      : gzip(raw, { level: 6 }));
+    hit = { stamp, job: job.then(data => ({ data, enc })) };
+    packedCache.set(key, hit);
+    job.catch(() => packedCache.delete(key));
+  }
+  return hit.job;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -85,7 +108,13 @@ const server = createServer(async (req, res) => {
       if (inm && inm.split(',').some(t => t.trim() === headers.ETag || t.trim() === '*')) { res.writeHead(304, headers).end(); return; }
     }
 
-    let data = await readFile(send);
+    let data;
+    if (!DEV && !enc && COMPRESSIBLE.has(extname(target)) && /\bgzip\b|\bbr\b/.test(accept)) {
+      ({ data, enc } = await compressed(target, st, accept));
+      headers.ETag = headers.ETag.replace(/"$/, `-${enc}"`);
+      const inm = req.headers['if-none-match'];
+      if (inm && inm.split(',').some(t => t.trim() === headers.ETag)) { res.writeHead(304, headers).end(); return; }
+    } else data = await readFile(send);
     if (DEV && target.endsWith('index.html')) data = Buffer.from(data.toString('utf8').replace('</body>', RELOAD_SNIPPET + '</body>'));
     if (enc) headers['Content-Encoding'] = enc;
     headers['Content-Length'] = data.length;

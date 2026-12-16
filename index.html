@@ -48,13 +48,11 @@ async function start() {
     setProgress(0.03, 'Discovering typefaces…');
     await loadFontManifest();
 
-    // Web fonts for the UI and canvas fallback shaping.
-    setProgress(0.05, 'Loading interface typefaces…');
-    await Fonts.loadCSS('vendor/fonts-web');
-
-    // Raw binaries power both the metric parser and the Typst compiler.
-    setProgress(0.15, 'Parsing font metrics…');
-    await Fonts.load('vendor/fonts', (p) => setProgress(0.15 + p * 0.55));
+    // Only what the first screen shows: the interface faces and the sample document's. The app
+    // fetches the rest once it is up, or at once if something asks for one of them.
+    setProgress(0.1, 'Loading typefaces…');
+    await Fonts.ensure(['Inter', 'JetBrains Mono', 'Libertinus Serif', 'Libertinus Sans', 'Work Sans'],
+      (p) => setProgress(0.1 + p * 0.6));
 
     setProgress(0.75, 'Building workspace…');
     const app = new App();

@@ -64,7 +64,7 @@ docker build -t pagekerner . && docker run --rm -p 8080:8080 pagekerner
 
 The image is the static app plus the small Node server, running as a non-root user with a health check; tests, tools and notes are not copied in. On Coolify, use either the Dockerfile build pack with "Ports Exposes" set to `8080`, or the Docker Compose build pack (if it objects to the published port, remove the `ports:` block and keep `expose:`). The app keeps everything in the browser and has no database or volumes, so there is nothing to persist.
 
-Caching: every file carries an ETag and revalidates with a `304`, so a returning browser re-downloads nothing unless it changed. Fonts and the colour profile are also cached for a week; the wasm compiler and the app's modules are always revalidated so a deploy takes effect immediately.
+Caching: every file carries an ETag and revalidates with a `304`, so a returning browser re-downloads nothing unless it changed. Fonts and the colour profile are also cached for a week; the wasm compiler and the app's modules are always revalidated so a deploy takes effect immediately. Text, app code, uncompressed fonts and the colour profile are sent brotli- or gzip-compressed.
 
 ## Known gaps and limitations
 

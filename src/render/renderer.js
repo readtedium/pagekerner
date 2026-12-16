@@ -674,54 +674,32 @@ export class Renderer {
    */
   hitText(f, pl, world) {
     const layout = this.layoutFor(f, pl);
-    if (!layout) return null;
+    if (!layout?.lines.length) return null;
+    // The line under the pointer: the right column first, then the nearest line in it.
     let best = null;
     for (const L of layout.lines) {
-      const top = L.y - (L.capHeight ?? L.ascent) - 2;
-      const bottom = L.y + Math.abs(L.descent) + L.leading * 0.5 + 2;
-      if (world.y < top || world.y > bottom) continue;
-      for (const it of L.items) {
-        const x0 = L.x + it.x;
-        const x1 = x0 + (it.renderWidth ?? it.w);
-        // Past the end of this item, closer to the next item's start.
-        if (world.x > x1 && world.x < (L.items[L.items.indexOf(it) + 1] ? L.x + L.items[L.items.indexOf(it) + 1].x : Infinity)) continue;
-        if (world.x < x0 - 1 || world.x > x1 + 1) {
-          if (Math.abs(world.x - x0) < Math.abs(world.x - x1)) continue;
-        }
-        const c = it.char;
-        const shaped = shapeRun(it.text, c);
-        let chosen = it.text.length;
-        let bestD = Infinity;
-        for (let gi = 0; gi < shaped.glyphs.length; gi++) {
-          const g = shaped.glyphs[gi];
-          const mid = x0 + g.x + g.adv / 2;
-          const d = Math.abs(world.x - mid);
-          // Clicking the left half of a glyph puts the caret before it.
-          const cand = world.x < mid ? it.runOffset + gi : it.runOffset + gi + 1;
-          if (d < bestD) { bestD = d; chosen = cand; }
-        }
-        const cand = { blockIndex: L.blockIndex, offset: it.blockOffset + (chosen - it.runOffset) };
-        if (!best || bestD < best.dist) best = { ...cand, dist: bestD };
-      }
+      const left = L.x, right = L.x + Math.max(L.targetWidth || 0, L.width || 0);
+      const top = L.y - (L.capHeight ?? L.ascent), bottom = L.y + Math.abs(L.descent);
+      const dx = Math.max(0, left - world.x, world.x - right);
+      const dy = Math.max(0, top - world.y, world.y - bottom);
+      if (!best || dx < best.dx || (dx === best.dx && dy < best.dy)) best = { L, dx, dy };
     }
-    if (!best) {
-      // Outside every line: clamp to the nearest block edge.
-      const first = layout.lines[0], last = layout.lines[layout.lines.length - 1];
-      if (!first) return null;
-      if (world.y < first.y) return { blockIndex: first.blockIndex, offset: 0 };
-      const tail = last.items[last.items.length - 1];
-      return { blockIndex: last.blockIndex, offset: (tail.blockOffset ?? 0) + tail.text.length };
-    }
-    return { blockIndex: best.blockIndex, offset: best.offset };
+    return { blockIndex: best.L.blockIndex, offset: this.offsetAtX(best.L, world.x) };
   }
 
   /** Screen-space caret rectangle for a document caret position. */
   caretRect(f, pl, caret) {
     const layout = this.layoutFor(f, pl);
     if (!layout || !caret) return null;
+    let past = null;                                  // the last line starting at or before the caret
     for (const L of layout.lines) {
       if (L.blockIndex !== caret.blockIndex) continue;
+      if ((L.items[0]?.blockOffset ?? L.start ?? 0) <= caret.offset) past = L;
       let x = L.x, placed = false;
+      if (!L.items.length && caret.offset === L.start) {
+        const slack = L.para?.align === 'center' ? 0.5 : L.para?.align === 'right' ? 1 : 0;
+        x = L.x + (L.targetWidth || 0) * slack; placed = true;
+      }
       for (const it of L.items) {
         const start = it.blockOffset ?? 0;
         const end = start + (it.text?.length ?? 0);
@@ -738,14 +716,22 @@ export class Renderer {
           break;
         }
       }
-      if (placed) {
-        const m = Fonts.metrics(
-          L.items[0]?.char?.font || 'Libertinus Serif', L.maxSize,
-          L.items[0]?.char?.weight || 400, L.items[0]?.char?.style || 'normal');
-        return { x, y: L.y - (L.capHeight ?? m.capHeight), height: (L.capHeight ?? m.capHeight) + Math.abs(L.descent) };
-      }
+      if (placed) return this.caretBox(L, x);
+    }
+    // In the spaces a line ends with, which are not laid out: carry on past the last word.
+    const last = past?.items[past.items.length - 1];
+    if (last) {
+      const beyond = caret.offset - ((last.blockOffset ?? 0) + last.text.length);
+      const space = Fonts.measure(' ', last.char.font, last.char.size, last.char.weight, last.char.style);
+      return this.caretBox(past, past.x + last.x + (last.renderWidth ?? last.w) + Math.max(0, beyond) * space);
     }
     return null;
+  }
+
+  caretBox(L, x) {
+    const c = L.items[0]?.char || L.domChar;
+    const cap = L.capHeight ?? Fonts.metrics(c?.font || 'Libertinus Serif', L.maxSize, c?.weight || 400, c?.style || 'normal').capHeight;
+    return { x, y: L.y - cap, height: cap + Math.abs(L.descent) };
   }
 
   /**
@@ -753,7 +739,7 @@ export class Renderer {
    * offset. Used by Up/Down so the caret keeps its column as it crosses lines.
    */
   offsetAtX(L, x) {
-    if (!L.items?.length) return 0;
+    if (!L.items?.length) return L.start ?? 0;
     let best = { d: Infinity, off: L.items[0].blockOffset ?? 0 };
     const consider = (off, px) => { const d = Math.abs(px - x); if (d < best.d) best = { d, off }; };
     for (const it of L.items) {

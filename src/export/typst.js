@@ -441,6 +441,11 @@ export class TypstExporter {
     let code;
     try { code = this.frameInner(f, page, off); }
     finally { this.nest--; this.blendCtx = prev; }
+    // Vertices do not say how big the frame is (most shapes do not touch all four sides), or that
+    // fourteen of them are a seven-point star, so say so.
+    if (code && f.type === 'polygon' && this.nest === 0 && this.opts.mode !== 'flow') {
+      code = `// pk: polygon=${round(f.w, 2)},${round(f.h, 2)},${f.sides ?? 5},${f.inset ?? 100}\n${code}`;
+    }
     // Clean-source marker so a code round trip keeps the blend mode and opacity.
     if (code && special && this.nest === 0) code = `// pk: blend=${bm} opacity=${round(op * 100, 2)}\n${code}`;
     return code;
@@ -787,7 +792,7 @@ export class TypstExporter {
     const baseRun = src.runs?.[0] || { id: 'r', charStyle: null, attrs: {} };
     return {
       ...src,
-      runs: [{ ...baseRun, id: src.id + '_slice', text, _hardBreaks: true }],
+      runs: [{ ...baseRun, id: src.id + '_slice', text }],
       _partial: true,
     };
   }
@@ -814,7 +819,11 @@ export class TypstExporter {
       pieces.push(this.run(run.text, c, run, baseChar));
     }
     let content = pieces.join('');
-    if (!content.trim()) content = '';
+    // Typst drops a paragraph with nothing in it, and a line break with nothing after it. The canvas shows
+    // both as a blank line, so give Typst something invisible to set there.
+    const blank = !content.trim();
+    if (blank) content = '#hide[x]';
+    else if (/[\n\u2028]$/.test(runs.map(r => r.text || '').join(''))) content += '#hide[x]';
 
     // Partial-block emission for threaded frames: keep the text whole but
     // clip visually via the frame box (Typst reflows within the given width).
@@ -823,7 +832,7 @@ export class TypstExporter {
     const label = b.label ? ` <${sanitizeLabel(b.label)}>` : '';
 
     let body;
-    if (level > 0) {
+    if (level > 0 && !blank) {
       body = `#heading(level: ${level}, numbering: none, bookmarked: true)[${content}]${label}`;
     } else if (p.bullet?.kind === 'bullet') {
       body = `#list(marker: [${escMarkup(p.bullet.marker || '•')}])[${content}]`;
@@ -887,10 +896,9 @@ export class TypstExporter {
   }
 
   run(text, c, run, base = null) {
-    // Pre-split fragments carry explicit newlines; emit Typst hard breaks so
-    // the fragment occupies exactly the lines it did on screen.
-    if (run._hardBreaks && text.includes('\n')) {
-      return text.split('\n').map(seg => this.run(seg, c, { ...run, _hardBreaks: false }, base)).join(' #linebreak() ');
+    // A line break inside a paragraph. The semicolon keeps following text from reading as part of the call.
+    if (/[\n\u2028]/.test(text)) {
+      return text.split(/[\n\u2028]/).map(seg => (seg ? this.run(seg, c, run, base) : '')).join('#linebreak();');
     }
     let t = escMarkup(text);
     // Case transforms are real Typst functions (keeps text searchable).

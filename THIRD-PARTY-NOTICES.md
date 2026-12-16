@@ -45,3 +45,11 @@ PDFs for the sample document.
 ## Hyphenation patterns
 
 Compiled into Typst: patterns from the `hyph-utf8` project (various free licenses, see the Typst repository).
+
+## Canvas hyphenation
+
+`src/render/hyphenate.js` contains a JavaScript port of the lookup in [hypher](https://github.com/typst/hypher) 0.1.8
+(MIT OR Apache-2.0, Copyright the hypher authors) and its English pattern automaton, built from the hyph-utf8
+US-English patterns: Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken. Copying and distribution of this file, with
+or without modification, are permitted in any medium without royalty provided the copyright notice and this notice
+are preserved.

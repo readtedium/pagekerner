@@ -558,6 +558,19 @@ export function starPoints(w, h, sides = 5, insetRatio = 0.5) {
   return pts;
 }
 
+/** Vertices for a polygon frame: a regular polygon at 100% inset, a star with `sides` points below that. */
+export function shapePoints(w, h, sides = 5, inset = 100) {
+  return inset >= 100 ? regularPolygon(w, h, Math.max(3, sides)) : starPoints(w, h, sides, inset / 100);
+}
+
+/** Resize a frame, carrying its vertices or line ends with it. */
+export function setFrameSize(f, w, h) {
+  const sx = f.w ? w / f.w : 1, sy = f.h ? h / f.h : 1;
+  if (f.points) f.points = f.points.map(p => ({ x: p.x * sx, y: p.y * sy }));
+  if (f.line) f.line = { x1: f.line.x1 * sx, y1: f.line.y1 * sy, x2: f.line.x2 * sx, y2: f.line.y2 * sy };
+  f.w = w; f.h = h;
+}
+
 export function regularPolygon(w, h, sides = 6) {
   const cx = w / 2, cy = h / 2, pts = [];
   for (let i = 0; i < sides; i++) {

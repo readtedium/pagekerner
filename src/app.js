@@ -1,9 +1,9 @@
 /**
  * Application shell: menus, tools, canvas events, text editing, export.
  */
-import { Document, defaultChar, defaultPara, starPoints, regularPolygon } from './doc/document.js';
+import { Document, defaultChar, defaultPara, starPoints, regularPolygon, shapePoints, setFrameSize } from './doc/document.js';
 import { Renderer, THEME } from './render/renderer.js';
-import { Fonts, fontFamilies, parseFont } from './render/fonts.js';
+import { Fonts, fontFamilies, parseFont, familiesIn } from './render/fonts.js';
 import { frameRegions, buildItems, composeParagraph } from './render/compose.js';
 import { Interaction, TOOLS } from './tools/interaction.js';
 import { Panels } from './panels/panels.js';
@@ -22,7 +22,7 @@ import {
   checkField, section, $, $$,
 } from './ui/widgets.js';
 import { uid, rafBatch, debounce, clone } from './core/events.js';
-import { editParagraph, blockText, applyAttrsRange, wordLeft, wordRight } from './core/textedit.js';
+import { editParagraph, blockText, applyAttrsRange, wordLeft, wordRight, sliceRuns } from './core/textedit.js';
 import { fmt, parseLen, toPt, fromPt, UNIT_LABELS, PAPERS, clamp, round } from './core/units.js';
 import { cmyk, cssColor, NONE, toRgb, rgbToHex } from './core/color.js';
 import * as cms from './core/colorcms.js';
@@ -60,7 +60,8 @@ export class App {
   async mount(root) {
     this.root = root;
     this.buildChrome();
-    await this.initColorCms();
+    // The colour profiles are 2 MB: don't hold the window for them.
+    this.initColorCms().then(() => { this.renderer?.invalidate(); this.requestDraw?.(); this.panels?.refreshAll(); });
     this.renderer = new Renderer(this.canvas, this.doc, this.view);
     this.renderer.onImageLoad = () => this.requestDraw();
     this.interaction = new Interaction(this);
@@ -104,7 +105,12 @@ export class App {
     this.loadSample();
     // Boot the compiler in the background so export is instant when asked for.
     Engine.onstate = (s, err) => this.updateEngineStatus(s, err);
-    Engine.boot().catch(e => console.warn('engine boot', e));
+    // Faces arrive after the window is up; lay out again when one that was being waited for lands.
+    const redraw = rafBatch(() => { this.renderer.invalidate(); this.requestDraw(); });
+    const resync = debounce(() => { if (this.srcOpen && this.dockMode === 'code' && !this.srcDirty) this.syncSourceFromDoc(); }, 200);
+    Fonts.onLoad(() => { redraw(); resync(); });
+    // The compiler wants every face, so fetch those first, quietly, and start it afterwards.
+    Fonts.loadRest().then(() => Engine.boot()).catch(e => console.warn('engine boot', e));
   }
 
   buildChrome() {
@@ -466,6 +472,23 @@ export class App {
     this.refreshOptions();
   }
 
+  /** Change the number of sides or the star inset of the selected polygons; new ones follow suit. */
+  setPolygon(change) {
+    const next = { ...change };
+    if (next.sides != null) next.sides = Math.max(3, Math.min(100, Math.round(next.sides) || 3));
+    if (next.inset != null) next.inset = Math.max(1, Math.min(100, next.inset || 100));
+    this.polygonDefaults = { ...this.polygonDefaults, ...next };
+    this.doc.transaction('Polygon', () => {
+      for (const id of this.selection) {
+        const f = this.doc.findFrame(id)?.frame;
+        if (f?.type !== 'polygon') continue;
+        Object.assign(f, next);
+        f.points = shapePoints(f.w, f.h, f.sides ?? 5, f.inset ?? 100);
+      }
+    });
+    this.renderer.invalidate(); this.requestDraw(); this.refreshOptions(); this.panels.refreshAll();
+  }
+
   refreshOptions() {
     if (!this.optionsDynamic) return;
     clear(this.optionsDynamic);
@@ -477,10 +500,17 @@ export class App {
       this.optionsDynamic.append(
         numberField('X', fmt(f.x, u), v => upd(() => f.x = toPt(v, u)), { width: '58px' }),
         numberField('Y', fmt(f.y, u), v => upd(() => f.y = toPt(v, u)), { width: '58px' }),
-        numberField('W', fmt(f.w, u), v => upd(() => f.w = Math.max(1, toPt(v, u))), { width: '58px' }),
-        numberField('H', fmt(f.h, u), v => upd(() => f.h = Math.max(1, toPt(v, u))), { width: '58px' }),
+        numberField('W', fmt(f.w, u), v => upd(() => setFrameSize(f, Math.max(1, toPt(v, u)), f.h)), { width: '58px' }),
+        numberField('H', fmt(f.h, u), v => upd(() => setFrameSize(f, f.w, Math.max(1, toPt(v, u)))), { width: '58px' }),
         numberField('∠', f.props.rotation || 0, v => upd(() => f.props.rotation = v), { width: '48px', suffix: '°' }),
       );
+      if (f.type === 'polygon') {
+        this.optionsDynamic.append(
+          el('div', { class: 'opt-sep' }),
+          numberField('Sides', f.sides ?? 5, v => this.setPolygon({ sides: v }), { width: '48px', min: 3 }),
+          numberField('Inset', f.inset ?? 100, v => this.setPolygon({ inset: v }), { width: '48px', min: 1, max: 100, suffix: '%' }),
+        );
+      }
       if (f.type === 'text') {
         const story = this.doc.story(f.storyId);
         const b = story?.blocks[0];
@@ -912,7 +942,8 @@ export class App {
       } else if (type === 'ellipse') {
         frame = this.doc.makeFrame('ellipse', rect, { layer: this.activeLayer, props });
       } else if (type === 'polygon') {
-        frame = this.doc.makeFrame('polygon', rect, { layer: this.activeLayer, props, sides: 5, inset: 100, points: regularPolygon(rect.w, rect.h, 5) });
+        const { sides = 5, inset = 100 } = this.polygonDefaults || {};
+        frame = this.doc.makeFrame('polygon', rect, { layer: this.activeLayer, props, sides, inset, points: shapePoints(rect.w, rect.h, sides, inset) });
       } else if (type === 'line') {
         const h = Math.abs(extra.y1 - extra.y0);
         frame = this.doc.makeFrame('line', { x: rect.x, y: rect.y, w: rect.w || 1, h: rect.h || 1 }, {
@@ -1081,9 +1112,13 @@ export class App {
         const first = story.blocks[from.blockIndex];
         const last = story.blocks[to.blockIndex];
         if (!first || !last) return;
-        const head = blockText(first).slice(0, from.offset);
-        const tail = blockText(last).slice(to.offset);
-        story.blocks[from.blockIndex] = editParagraph(first, blockText(first), head + insertText + tail);
+        // Join the runs rather than retyping the tail, so it keeps its formatting.
+        const head = sliceRuns(first.runs, 0, from.offset), tail = sliceRuns(last.runs, to.offset);
+        const runs = [...head, ...tail].filter(r => r.text);
+        const joined = { ...first, runs: runs.length ? runs : head };
+        const text = blockText(joined);
+        story.blocks[from.blockIndex] = insertText
+          ? editParagraph(joined, text, text.slice(0, from.offset) + insertText + text.slice(from.offset)) : joined;
         story.blocks.splice(from.blockIndex + 1, to.blockIndex - from.blockIndex);
       }
       // Caret follows the inserted text.
@@ -1091,6 +1126,36 @@ export class App {
       this.caret = { blockIndex: from.blockIndex, offset: Math.min(from.offset, (story.blocks[from.blockIndex] ? this.blockLength(story.blocks[from.blockIndex]) : 0)) + delta };
       this.caretAnchor = { ...this.caret };
     });
+    this.renderer.invalidate();
+    this.resetCaretBlink();
+    this.requestDraw();
+  }
+
+  /** Enter: end the paragraph at the caret and start another. */
+  splitParagraph() {
+    const story = this.editingStory;
+    if (!story || !this.caret) return;
+    this.doc.transaction('Split paragraph', () => {
+      if (this.caretAnchor && (this.caretAnchor.blockIndex !== this.caret.blockIndex || this.caretAnchor.offset !== this.caret.offset)) {
+        this.deleteTextSelection();
+      }
+      const at = this.caret, block = story.blocks[at.blockIndex];
+      const len = this.blockLength(block);
+      const next = { ...clone(block), id: uid('blk'), label: null, footnoteRefs: [], runs: sliceRuns(block.runs, at.offset) };
+      next.runs = next.runs.map(r => ({ ...r, id: uid('run') }));
+      // At the end of a paragraph, its style's "next style" takes over (a heading is followed by body text).
+      const follow = this.doc.paraStyle(block.paraStyle)?.nextStyle;
+      if (at.offset >= len && follow && follow !== block.paraStyle && this.doc.paraStyle(follow)) {
+        next.paraStyle = follow;
+        next.paraOverrides = {};
+        next.runs = [{ id: uid('run'), text: '', charStyle: null, attrs: {} }];
+      }
+      block.runs = sliceRuns(block.runs, 0, at.offset);
+      story.blocks.splice(at.blockIndex + 1, 0, next);
+      this.caret = { blockIndex: at.blockIndex + 1, offset: 0 };
+      this.caretAnchor = { ...this.caret };
+    });
+    this._vmove = null;
     this.renderer.invalidate();
     this.resetCaretBlink();
     this.requestDraw();
@@ -1107,6 +1172,12 @@ export class App {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       this.moveCaret(e.key, e.shiftKey, mod);
+      return;
+    }
+    if (e.key === 'Enter' && !e.isComposing && !mod) {
+      e.preventDefault();
+      // Shift+Enter breaks the line without ending the paragraph.
+      if (e.shiftKey) this.typeText('\n'); else this.splitParagraph();
       return;
     }
     if (e.key === 'Backspace') {
@@ -1152,29 +1223,14 @@ export class App {
     const story = this.editingStory;
     if (!story || !this.caret) return;
     e.preventDefault();
-    const text = e.data ?? '';
-    if (!text) return;
-    // A newline starts a new paragraph rather than inserting a stray character.
-    if (text === '\n' || text === '\r\n') {
-      const at = this.caret;
-      const block = story.blocks[at.blockIndex];
-      const text0 = blockText(block);
-      const head = text0.slice(0, at.offset);
-      const tail = text0.slice(at.offset);
-      this.doc.transaction('Split paragraph', () => {
-        story.blocks[at.blockIndex] = editParagraph(block, text0, head);
-        const nb = this.doc.makeBlock(block.paraStyle);
-        nb.paraOverrides = clone(block.paraOverrides || {});
-        nb.runs = [{ id: uid('run'), text: tail, charStyle: null, attrs: { ...(block.runs[0]?.attrs || {}) } }];
-        story.blocks.splice(at.blockIndex + 1, 0, nb);
-      });
-      this.caret = { blockIndex: at.blockIndex + 1, offset: 0 };
-      this.caretAnchor = { ...this.caret };
-      this.renderer.invalidate();
-      this.requestDraw();
-      return;
-    }
-    // Replacing a selection is one undo step: delete and insert share a transaction.
+    // Soft keyboards send Enter as an input type, with no data and no usable key event.
+    if (e.inputType === 'insertParagraph') return this.splitParagraph();
+    if (e.inputType === 'insertLineBreak') return this.typeText('\n');
+    if (e.data) this.typeText(e.data);
+  }
+
+  /** Put text at the caret. Replacing a selection is one undo step: delete and insert share a transaction. */
+  typeText(text) {
     this.doc.transaction('Edit text', () => {
       if (this.caretAnchor && (this.caretAnchor.blockIndex !== this.caret.blockIndex || this.caretAnchor.offset !== this.caret.offset)) {
         this.deleteTextSelection();
@@ -1309,7 +1365,8 @@ export class App {
     if (v && v.caret.blockIndex === c.blockIndex && v.caret.offset === c.offset && layout.lines[v.line]) return { line: v.line, x: v.x };
     let line = -1;
     layout.lines.forEach((L, i) => {
-      if (line >= 0 || L.blockIndex !== c.blockIndex || !L.items.length) return;
+      if (line >= 0 || L.blockIndex !== c.blockIndex) return;
+      if (!L.items.length) { if (c.offset === L.start) line = i; return; }
       const lo = L.items[0].blockOffset ?? 0, last = L.items[L.items.length - 1];
       if (c.offset >= lo && c.offset <= (last.blockOffset ?? 0) + last.text.length) line = i;
     });
@@ -1364,7 +1421,7 @@ export class App {
           blockIndex = L.blockIndex;
           offset = key === 'Home' ? (L.items[0].blockOffset ?? 0) : (last.blockOffset ?? 0) + last.text.length;
           vmove = { caret: { blockIndex, offset }, line, x: this.renderer.caretRect(found.frame, pl, { blockIndex, offset })?.x ?? 0 };
-        } else offset = key === 'Home' ? 0 : this.blockLength(story.blocks[blockIndex]);
+        } else if (L) offset = L.start ?? 0;
       }
     } else if (layout && layout.lines.length) {
       // Up / Down: the neighbouring laid-out line, at the same horizontal position.
@@ -1888,6 +1945,7 @@ export class App {
   async saveDoc() {
     try {
       if (this.srcOpen && this.dockMode === 'code') this.flushSource();   // apply a pending code edit first
+      await this.fontsReady();
       const { source } = this.buildExport();
       const bytes = await packDocument(this.doc.toJSON(), source);
       download((this.doc.data.meta.title || 'document').replace(/[^\w.-]+/g, '_') + '.zip', bytes, 'application/zip');
@@ -1915,7 +1973,11 @@ export class App {
   }
 
   /** Swap in a freshly built document (new, template or sample): rebind everything that holds the old one. */
+  /** Faces this document uses, ready. Needed before writing Typst: the export depends on what a font has. */
+  fontsReady() { return Fonts.ensure(familiesIn(this.doc.data)); }
+
   setDocument(d) {
+    Fonts.ensure(familiesIn(d.data));
     this.doc = d;
     this.renderer.doc = d;
     this.interaction.app = this;
@@ -2822,6 +2884,7 @@ export class App {
    * (src/export/pdf-blend.js). If the patch can't be applied the plain PDF is still returned, with a note.
    */
   async compilePdf({ mode, cmyk, standard, tagged } = {}) {
+    await this.fontsReady();
     const res = TypstExporter.forPdf(this.doc, { mode, cmyk });
     const { pdf, warnings: compileWarnings } = await Engine.compile(res.source, { assets: res.assets, pdfStandard: standard, tagged });
     const notes = [];
@@ -2844,6 +2907,7 @@ export class App {
    * compile with `--font-path fonts` to reproduce the document anywhere.
    */
   async buildBundle(opts = {}) {
+    await this.fontsReady();
     const { source, assets, fonts, warnings } = this.buildExport(opts);
     const base = (this.doc.data.meta.title || 'document').replace(/[^\w.-]+/g, '_');
     const entries = [{ name: `${base}.typ`, data: source }];
@@ -3191,12 +3255,13 @@ export class App {
       footer: [
         el('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
         el('button', {
-          class: 'btn primary', onclick: () => {
+          class: 'btn primary', onclick: async () => {
             clear(status);
             const report = (kind, msg) => status.append(el('div', { class: 'diag ' + kind }, icon(kind === 'err' ? 'warning' : kind === 'ok' ? 'check' : 'info', 12), el('div', { class: 'msg' }, msg)));
             const errs = validateMeta(meta);
             if (errs.length) { errs.forEach(e => report('err', e)); return; }
             try {
+              await this.fontsReady();
               const pkg = buildTypstPackage(this.doc, meta);
               download(`${meta.name}-${meta.version}.zip`, pkg.zip, 'application/zip');
               report('ok', `Exported ${meta.name}-${meta.version}.zip: ${pkg.styles.length} styles, ${pkg.swatches.length} swatches. Unzip it into Typst's packages/local folder, then #import "${pkg.import}": *`);
@@ -3209,6 +3274,7 @@ export class App {
   }
 
   async doExport({ format, mode, standard, tagged, bundle, cmyk, statusEl }) {
+    await this.fontsReady();
     const { source, assets, warnings } = this.buildExport({ mode, cmyk });
     const base = (this.doc.data.meta.title || 'document').replace(/[^\w.-]+/g, '_');
     const report = (kind, msg) => statusEl?.append(el('div', { class: 'diag ' + kind }, icon(kind === 'err' ? 'warning' : kind === 'ok' ? 'check' : 'info', 12), el('div', { class: 'msg' }, msg)));

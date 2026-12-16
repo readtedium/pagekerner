@@ -547,8 +547,11 @@ class FontRegistry {
     this.blobs = new Map();     // file stem -> Uint8Array (for the WASM compiler)
     this.faces = [...FONT_FILES]; // {file, ext, family, weight, style, origin}
     this.listeners = new Set();
+    this.loadListeners = new Set();
+    this.pending = new Map();     // file stem -> in-flight binary request
+    this.css = new Map();         // file stem -> @font-face request
+    this.failed = new Set();
     this.loaded = false;
-    this.cssReady = false;
     this.base = 'vendor/fonts';
     this.webBase = 'vendor/fonts-web';
   }
@@ -615,7 +618,14 @@ class FontRegistry {
 
   get(family, weight = 400, style = 'normal') {
     const k = this.key(family, weight, style);
-    return k ? this.fonts.get(k) : null;
+    if (!k) return null;
+    const font = this.fonts.get(k);
+    // Not here yet: fetch it now. Listeners redraw when it arrives.
+    if (!font && !this.pending.has(k) && !this.failed.has(k)) {
+      const face = this.faces.find(f => f.file === k);
+      this.loadFace(face); this.loadFaceCSS(face);
+    }
+    return font || null;
   }
 
   hasFamily(family) { return this.faces.some(f => f.family === family); }
@@ -626,24 +636,85 @@ class FontRegistry {
 
   /* -------------------------------- loading -------------------------------- */
 
+  /** Fetch and parse one face's binary. Concurrent callers share the request. */
+  loadFace(f) {
+    if (this.fonts.has(f.file)) return Promise.resolve();
+    let pending = this.pending.get(f.file);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const res = await fetch(`${this.base}/${f.file}.${f.ext || 'otf'}`);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const buf = await res.arrayBuffer();
+          this.blobs.set(f.file, new Uint8Array(buf));
+          this.fonts.set(f.file, parseFont(buf));
+          this.failed.delete(f.file);
+          for (const fn of this.loadListeners) fn(f);
+        } catch (e) {
+          this.failed.add(f.file);
+          console.warn('[fonts]', f.file, e.message);
+        } finally {
+          this.pending.delete(f.file);
+        }
+      })();
+      this.pending.set(f.file, pending);
+    }
+    return pending;
+  }
+
+  /** Every face the registry knows (what the Typst compiler is given). */
   async load(base = this.base, onProgress) {
     this.base = base;
-    let done = 0;
-    await Promise.all(this.faces.map(async f => {
-      if (this.fonts.has(f.file)) { done++; return; }
-      try {
-        const res = await fetch(`${base}/${f.file}.${f.ext || 'otf'}`);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const buf = await res.arrayBuffer();
-        this.blobs.set(f.file, new Uint8Array(buf));
-        this.fonts.set(f.file, parseFont(buf));
-      } catch (e) {
-        console.warn('[fonts]', f.file, e.message);
-      }
-      done++; onProgress?.(done / this.faces.length, f.file);
-    }));
+    await this.loadFaces(this.faces, onProgress);
     this.loaded = true;
     return this.fonts.size;
+  }
+
+  async loadFaces(faces, onProgress) {
+    let done = 0;
+    await Promise.all(faces.map(async f => {
+      await this.loadFace(f);
+      onProgress?.(++done / faces.length, f.file);
+    }));
+  }
+
+  /** What is needed to lay out and paint these families: metrics and the face the canvas draws with. */
+  async ensure(families, onProgress) {
+    const wanted = new Set(families);
+    const faces = this.faces.filter(f => wanted.has(f.family));
+    await Promise.all([this.loadFaces(faces, onProgress), ...faces.map(f => this.loadFaceCSS(f))]);
+  }
+
+  /** Fetch everything else quietly, a few at a time, so the person working is not held up. */
+  async loadRest(parallel = 3) {
+    const queue = this.faces.slice();
+    await Promise.all(Array.from({ length: parallel }, async () => {
+      for (let f; (f = queue.shift());) await Promise.all([this.loadFace(f), this.loadFaceCSS(f)]);
+    }));
+    this.loaded = true;
+  }
+
+  /** Called after any face's metrics arrive, so layouts made without them can be redone. */
+  onLoad(fn) { this.loadListeners.add(fn); return () => this.loadListeners.delete(fn); }
+
+  /** The @font-face the UI and canvas draw with. */
+  loadFaceCSS(f, base = this.webBase) {
+    if (f.origin === 'user') return Promise.resolve();   // registered as object URLs instead
+    let pending = this.css.get(f.file);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const ff = new FontFace(f.family, `url(${base}/${f.file}.woff2)`, {
+            weight: String(f.weight ?? 400), style: f.style || 'normal', display: 'block',
+          });
+          await ff.load();
+          document.fonts.add(ff);
+          for (const fn of this.loadListeners) fn(f);
+        } catch (e) { this.css.delete(f.file); /* fall back to a system font for the UI only */ }
+      })();
+      this.css.set(f.file, pending);
+    }
+    return pending;
   }
 
   /**
@@ -673,25 +744,6 @@ class FontRegistry {
     }
     this.emit();
     return { stem, families: this.families };
-  }
-
-  /** @font-face rules for the UI and canvas. */
-  async loadCSS(base = this.webBase) {
-    if (this.cssReady) return;
-    const out = [];
-    for (const f of this.faces) {
-      if (f.origin === 'user') continue;   // registered as object URLs instead
-      try {
-        const ff = new FontFace(f.family, `url(${base}/${f.file}.woff2)`, {
-          weight: String(f.weight ?? 400), style: f.style || 'normal', display: 'block',
-        });
-        await ff.load();
-        document.fonts.add(ff);
-        out.push(ff);
-      } catch (e) { /* fall back to a system font for the UI only */ }
-    }
-    this.cssReady = true;
-    return out;
   }
 
   /* ------------------------------- measuring ------------------------------- */
@@ -846,4 +898,15 @@ export function cssFont(char) {
   const weight = `${char.weight || 400} `;
   const fam = Fonts.hasFamily(char.font) ? `"${char.font}"` : `"${char.font}", serif`;
   return `${style}${weight}${char.size}px ${fam}`;
+}
+/** Every font family a document (or any part of one) asks for. */
+export function familiesIn(value, into = new Set()) {
+  if (Array.isArray(value)) for (const v of value) familiesIn(v, into);
+  else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      if (k === 'font' && typeof v === 'string') into.add(v);
+      else familiesIn(v, into);
+    }
+  }
+  return into;
 }

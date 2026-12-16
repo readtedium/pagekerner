@@ -203,6 +203,11 @@ export class Interaction {
           }).filter(Boolean),
           before: structuredClone(this.doc.data),
         };
+        // Vertices and line ends are stretched from where they were when the drag began.
+        const shapes = key => Object.fromEntries(app.selection.map(id => [id, this.doc.findFrame(id)?.frame[key]])
+          .filter(([, v]) => v).map(([id, v]) => [id, structuredClone(v)]));
+        this.orig.polyPoints = shapes('points');
+        this.orig.linePts = shapes('line');
         return;
       }
       const hit = this.hitTest(world);

@@ -7,7 +7,7 @@ import { fmt, parseLen, fromPt, toPt, clamp, UNIT_LABELS, PAPERS, round } from '
 import { cssColor, rgbToHex, hexToRgb, rgbToCmyk, cmykToRgb, rgbToHsl, hslToRgb, toRgb, NONE, rgb, cmyk, spot, makeGradient, contrastRatio } from '../core/color.js';
 import { fontFamilies } from '../render/fonts.js';
 import { uid } from '../core/events.js';
-import { defaultChar, defaultPara } from '../doc/document.js';
+import { defaultChar, defaultPara, setFrameSize } from '../doc/document.js';
 
 const TABS = [
   { id: 'properties', label: 'Properties' },
@@ -86,10 +86,10 @@ export class Panels {
     if (!found) { wrap.append(this.documentProps()); return wrap; }
     const f = found.frame;
     wrap.append(this.transformSection(f, sel.length));
+    if (f.type === 'polygon') wrap.append(this.polygonSection(f));
     wrap.append(this.appearanceSection(f));
     if (f.type === 'text') wrap.append(this.textFrameSection(f), this.typographySection(f));
     if (f.type === 'image') wrap.append(this.imageSection(f));
-    if (f.type === 'polygon') wrap.append(this.polygonSection(f));
     if (f.type === 'table') wrap.append(this.tableSection(f));
     if (f.type === 'math') wrap.append(this.mathSection(f));
     wrap.append(this.alignSection(sel));
@@ -165,8 +165,8 @@ export class Panels {
       el('div', { class: 'row grid2' },
         tf('x', numberField('X', fmt(f.x, u), v => apply('Move', () => f.x = toPt(v, u)), { step: 1 })),
         tf('y', numberField('Y', fmt(f.y, u), v => apply('Move', () => f.y = toPt(v, u)), { step: 1 })),
-        tf('w', numberField('W', fmt(f.w, u), v => apply('Resize', () => f.w = Math.max(1, toPt(v, u))), { step: 1 })),
-        tf('h', numberField('H', fmt(f.h, u), v => apply('Resize', () => f.h = Math.max(1, toPt(v, u))), { step: 1 })),
+        tf('w', numberField('W', fmt(f.w, u), v => apply('Resize', () => setFrameSize(f, Math.max(1, toPt(v, u)), f.h)), { step: 1 })),
+        tf('h', numberField('H', fmt(f.h, u), v => apply('Resize', () => setFrameSize(f, f.w, Math.max(1, toPt(v, u)))), { step: 1 })),
       ),
       el('div', { class: 'row grid2' },
         tf('rotation', numberField('∠', f.props.rotation || 0, v => apply('Rotate', () => f.props.rotation = v), { step: 1, suffix: '°' })),
@@ -611,11 +611,10 @@ export class Panels {
   }
 
   polygonSection(f) {
-    const apply = (label, fn) => { this.doc.transaction(label, fn); this.app.requestDraw(); };
     return section('Polygon', [
       el('div', { class: 'row grid2' },
-        numberField('Sides', f.sides ?? 5, v => apply('Sides', () => { f.sides = Math.max(3, Math.round(v)); f.points = starPoints(f.w, f.h, f.sides, (f.inset ?? 100) / 100); })),
-        numberField('Star inset', f.inset ?? 100, v => apply('Inset', () => { f.inset = Math.max(1, Math.min(100, v)); f.points = starPoints(f.w, f.h, f.sides ?? 5, f.inset / 100); }), { suffix: '%' }),
+        numberField('Sides', f.sides ?? 5, v => this.app.setPolygon({ sides: v }), { min: 3 }),
+        numberField('Star inset', f.inset ?? 100, v => this.app.setPolygon({ inset: v }), { min: 1, max: 100, suffix: '%' }),
       ),
     ]);
   }

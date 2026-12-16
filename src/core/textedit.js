@@ -197,3 +197,19 @@ export function wordRight(text, offset) {
   while (i < n && isWordish(text, i)) i++;
   return i;
 }
+
+/**
+ * The runs covering characters [from, to) of a paragraph, formatting intact. Never empty: a paragraph
+ * with no text still needs a run to say what typing into it looks like.
+ */
+export function sliceRuns(runs, from, to = Infinity) {
+  const out = [];
+  let pos = 0, near = runs?.[0];
+  for (const run of runs || []) {
+    const text = run.text || '', a = Math.max(from - pos, 0), z = Math.min(to - pos, text.length);
+    if (pos < from) near = run;
+    pos += text.length;
+    if (z > a) out.push({ ...run, attrs: { ...run.attrs }, text: text.slice(a, z) });
+  }
+  return out.length ? out : [{ charStyle: null, ...near, attrs: { ...near?.attrs }, text: '' }];
+}

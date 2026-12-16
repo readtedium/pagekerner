@@ -32,6 +32,21 @@ const CASES = [
   { name: 'centered', w: 160, hy: false, align: 'center', text: 'Centred text is often used for titles and display matter.' },
 ];
 
+// Ragged text in narrow measures, hyphenation on and off: long words must wrap the way Typst wraps them.
+const NARROW = 'Composing the paragraph involves selecting extraordinarily characteristic typefaces.';
+for (const w of [60, 75, 90, 110, 140]) {
+  for (const hy of [true, false]) {
+    CASES.push({ name: `ragged-${w}${hy ? '-hy' : ''}`, w, hy, align: 'left', text: NARROW });
+  }
+}
+
+// The same with punctuation against the words, justified as well as ragged.
+const PUNCT = 'Good typography involves typefaces, spacing, and measurement; readers notice (hopefully) nothing.';
+for (const w of [75, 110, 140]) {
+  CASES.push({ name: `punct-${w}`, w, hy: true, align: 'left', text: PUNCT });
+  CASES.push({ name: `punct-just-${w + 60}`, w: w + 60, hy: true, text: PUNCT });
+}
+
 let pass = 0, fail = 0;
 for (const c of CASES) {
   const doc = new D.Document();
