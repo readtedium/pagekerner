@@ -1,0 +1,10 @@
+# Allow-list: only the runtime files reach the build context (keeps it small and keeps private files out).
+*
+!package.json
+!LICENSE
+!README.md
+!THIRD-PARTY-NOTICES.md
+!server.mjs
+!index.html
+!src
+!vendor

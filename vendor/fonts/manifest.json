@@ -1,0 +1,444 @@
+{
+  "Besley": {
+    "files": {
+      "Besley-Black": {
+        "style": "normal",
+        "weight": 900
+      },
+      "Besley-BlackItalic": {
+        "style": "italic",
+        "weight": 900
+      },
+      "Besley-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "Besley-BoldItalic": {
+        "style": "italic",
+        "weight": 700
+      },
+      "Besley-ExtraBold": {
+        "style": "normal",
+        "weight": 800
+      },
+      "Besley-ExtraBoldItalic": {
+        "style": "italic",
+        "weight": 800
+      },
+      "Besley-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "Besley-MediumItalic": {
+        "style": "italic",
+        "weight": 500
+      },
+      "Besley-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "Besley-RegularItalic": {
+        "style": "italic",
+        "weight": 400
+      },
+      "Besley-SemiBold": {
+        "style": "normal",
+        "weight": 600
+      },
+      "Besley-SemiBoldItalic": {
+        "style": "italic",
+        "weight": 600
+      }
+    },
+    "slugs": [
+      "besley"
+    ],
+    "weights": [
+      400,
+      500,
+      600,
+      700,
+      800,
+      900
+    ]
+  },
+  "DM Sans": {
+    "files": {
+      "DMSans-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "DMSans-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "DMSans-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  "Inter": {
+    "files": {
+      "Inter-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "Inter-ExtraBold": {
+        "style": "normal",
+        "weight": 800
+      },
+      "Inter-Light": {
+        "style": "normal",
+        "weight": 300
+      },
+      "Inter-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "Inter-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "Inter-SemiBold": {
+        "style": "normal",
+        "weight": 600
+      }
+    },
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700,
+      800
+    ]
+  },
+  "JetBrains Mono": {
+    "files": {
+      "JetBrainsMono-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "JetBrainsMono-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "JetBrainsMono-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  "Lexend": {
+    "files": {
+      "Lexend-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "Lexend-Light": {
+        "style": "normal",
+        "weight": 300
+      },
+      "Lexend-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "Lexend-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "Lexend-SemiBold": {
+        "style": "normal",
+        "weight": 600
+      }
+    },
+    "slugs": [
+      "lexend"
+    ],
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  "Libertinus Math": {
+    "files": {
+      "LibertinusMath-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      400
+    ]
+  },
+  "Libertinus Mono": {
+    "files": {
+      "LibertinusMono-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      400
+    ]
+  },
+  "Libertinus Sans": {
+    "files": {
+      "LibertinusSans-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "LibertinusSans-Italic": {
+        "style": "italic",
+        "weight": 400
+      },
+      "LibertinusSans-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      400,
+      700
+    ]
+  },
+  "Libertinus Serif": {
+    "files": {
+      "LibertinusSerif-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "LibertinusSerif-BoldItalic": {
+        "style": "italic",
+        "weight": 700
+      },
+      "LibertinusSerif-Italic": {
+        "style": "italic",
+        "weight": 400
+      },
+      "LibertinusSerif-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "LibertinusSerif-Semibold": {
+        "style": "normal",
+        "weight": 600
+      }
+    },
+    "weights": [
+      400,
+      600,
+      700
+    ]
+  },
+  "Manrope": {
+    "files": {
+      "Manrope-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "Manrope-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "Manrope-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "Manrope-SemiBold": {
+        "style": "normal",
+        "weight": 600
+      }
+    },
+    "weights": [
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  "Montserrat": {
+    "files": {
+      "Montserrat-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "Montserrat-ExtraBold": {
+        "style": "normal",
+        "weight": 800
+      },
+      "Montserrat-Light": {
+        "style": "normal",
+        "weight": 300
+      },
+      "Montserrat-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "Montserrat-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "Montserrat-SemiBold": {
+        "style": "normal",
+        "weight": 600
+      }
+    },
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700,
+      800
+    ]
+  },
+  "Oswald": {
+    "files": {
+      "Oswald-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "Oswald-Light": {
+        "style": "normal",
+        "weight": 300
+      },
+      "Oswald-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "Oswald-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "Oswald-SemiBold": {
+        "style": "normal",
+        "weight": 600
+      }
+    },
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  "Roboto": {
+    "files": {
+      "Roboto-Black": {
+        "style": "normal",
+        "weight": 900
+      },
+      "Roboto-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "Roboto-Light": {
+        "style": "normal",
+        "weight": 300
+      },
+      "Roboto-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "Roboto-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      300,
+      400,
+      500,
+      700,
+      900
+    ]
+  },
+  "STIX Two Text": {
+    "files": {
+      "STIXTwoText-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "STIXTwoText-Italic": {
+        "style": "italic",
+        "weight": 400
+      },
+      "STIXTwoText-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      400,
+      700
+    ]
+  },
+  "Space Grotesk": {
+    "files": {
+      "SpaceGrotesk-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "SpaceGrotesk-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "SpaceGrotesk-Regular": {
+        "style": "normal",
+        "weight": 400
+      }
+    },
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  "Work Sans": {
+    "files": {
+      "WorkSans-Bold": {
+        "style": "normal",
+        "weight": 700
+      },
+      "WorkSans-Light": {
+        "style": "normal",
+        "weight": 300
+      },
+      "WorkSans-Medium": {
+        "style": "normal",
+        "weight": 500
+      },
+      "WorkSans-Regular": {
+        "style": "normal",
+        "weight": 400
+      },
+      "WorkSans-SemiBold": {
+        "style": "normal",
+        "weight": 600
+      }
+    },
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700
+    ]
+  }
+}

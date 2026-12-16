@@ -1,0 +1,179 @@
+[
+  {
+    "slug": "roboto",
+    "name": "Roboto",
+    "category": "grotesque",
+    "weights": [
+      300,
+      400,
+      500,
+      700,
+      900
+    ]
+  },
+  {
+    "slug": "inter",
+    "name": "Inter",
+    "category": "grotesque",
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700,
+      800
+    ]
+  },
+  {
+    "slug": "oswald",
+    "name": "Oswald",
+    "category": "condensed",
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  {
+    "slug": "montserrat",
+    "name": "Montserrat",
+    "category": "geometric",
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700,
+      800
+    ]
+  },
+  {
+    "slug": "open-sans",
+    "name": "Open Sans",
+    "category": "humanist",
+    "weights": [
+      300,
+      400,
+      600,
+      700
+    ]
+  },
+  {
+    "slug": "poppins",
+    "name": "Poppins",
+    "category": "geometric",
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  {
+    "slug": "raleway",
+    "name": "Raleway",
+    "category": "geometric",
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  {
+    "slug": "work-sans",
+    "name": "Work Sans",
+    "category": "grotesque",
+    "weights": [
+      300,
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  {
+    "slug": "merriweather",
+    "name": "Merriweather",
+    "category": "serif",
+    "weights": [
+      300,
+      400,
+      700
+    ]
+  },
+  {
+    "slug": "jetbrains-mono",
+    "name": "Jetbrains Mono",
+    "category": "mono",
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  {
+    "slug": "fira-code",
+    "name": "Fira Code",
+    "category": "mono",
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  {
+    "slug": "ibm-plex-mono",
+    "name": "Ibm Plex Mono",
+    "category": "mono",
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  {
+    "slug": "space-grotesk",
+    "name": "Space Grotesk",
+    "category": "grotesque",
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  {
+    "slug": "dm-sans",
+    "name": "Dm Sans",
+    "category": "grotesque",
+    "weights": [
+      400,
+      500,
+      700
+    ]
+  },
+  {
+    "slug": "manrope",
+    "name": "Manrope",
+    "category": "grotesque",
+    "weights": [
+      400,
+      500,
+      600,
+      700
+    ]
+  },
+  {
+    "slug": "libre-baskerville",
+    "name": "Libre Baskerville",
+    "category": "serif",
+    "weights": [
+      400,
+      700
+    ]
+  }
+]

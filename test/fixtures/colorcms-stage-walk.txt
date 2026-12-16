@@ -1,0 +1,116 @@
+
+>>> CMYK->sRGB white  transform->rgb(255,255,255)
+
+=== walk white  (pipeline nIn=4 nOut=3) ===
+ [0] type=cvst impl=cvst  in(4)->out(4)
+     in : 0.000000 0.000000 0.000000 0.000000
+     out: 0.000000 0.000000 0.000000 0.000000
+ [1] type=clut impl=clut  in(4)->out(3)
+     in : 0.000000 0.000000 0.000000 0.000000
+     out: 1.000000 0.501961 0.501961
+ [2] type=cvst impl=cvst  in(3)->out(3)
+     in : 1.000000 0.501961 0.501961
+     out: 1.000000 0.501961 0.501961
+ [3] type=x2l  impl=x2l   in(3)->out(3)
+     in : 1.000000 0.501961 0.501961
+     out: 0.482107 0.500008 0.412456
+ [4] type=matf impl=matf  in(3)->out(3)
+     in : 0.482107 0.500008 0.412456
+     out: 0.999994 1.000003 0.999992
+ [5] type=cvst impl=cvst  in(3)->out(3)
+     in : 0.999994 1.000003 0.999992
+     out: 0.999997 1.000001 0.999997
+ FINAL: 0.999997 1.000001 0.999997
+
+>>> CMYK->sRGB cyan  transform->rgb(0,163,240)
+
+=== walk cyan  (pipeline nIn=4 nOut=3) ===
+ [0] type=cvst impl=cvst  in(4)->out(4)
+     in : 1.000000 0.000000 0.000000 0.000000
+     out: 1.000000 0.000000 0.000000 0.000000
+ [1] type=clut impl=clut  in(4)->out(3)
+     in : 1.000000 0.000000 0.000000 0.000000
+     out: 0.584314 0.337255 0.278431
+ [2] type=cvst impl=cvst  in(3)->out(3)
+     in : 0.584314 0.337255 0.278431
+     out: 0.584314 0.337255 0.278431
+ [3] type=x2l  impl=x2l   in(3)->out(3)
+     in : 0.584314 0.337255 0.278431
+     out: 0.083604 0.132090 0.328190
+ [4] type=matf impl=matf  in(3)->out(3)
+     in : 0.083604 0.132090 0.328190
+     out: -0.225237 0.364443 0.874207
+ [5] type=cvst impl=cvst  in(3)->out(3)
+     in : -0.225237 0.364443 0.874207
+     out: -2.910315 0.637787 0.942529
+ FINAL: -2.910315 0.637787 0.942529
+
+>>> CMYK->sRGB magenta  transform->rgb(241,0,130)
+
+>>> CMYK->sRGB yellow  transform->rgb(255,243,0)
+
+>>> CMYK->sRGB black  transform->rgb(20,7,0)
+
+>>> CMYK->sRGB blue  transform->rgb(29,18,0)
+
+>>> CMYK->sRGB red  transform->rgb(16,28,128)
+
+>>> CMYK->sRGB green  transform->rgb(239,0,30)
+
+>>> sRGB->CMYK white  transform->cmyk(0.0%,0.0%,0.0%,0.0%)
+
+=== walk white  (pipeline nIn=3 nOut=4) ===
+ [0] type=cvst impl=cvst  in(3)->out(3)
+     in : 1.000000 1.000000 1.000000
+     out: 1.000000 1.000000 1.000000
+ [1] type=matf impl=matf  in(3)->out(3)
+     in : 1.000000 1.000000 1.000000
+     out: 0.482109 0.500008 0.412459
+ [2] type=l2x  impl=l2x   in(3)->out(3)
+     in : 0.482109 0.500008 0.412459
+     out: 1.000000 0.501963 0.501959
+ [3] type=matf impl=4 2   in(3)->out(3)
+     in : 1.000000 0.501963 0.501959
+     out: 0.996109 0.500010 0.500006
+ [4] type=cvst impl=cvst  in(3)->out(3)
+     in : 0.996109 0.500010 0.500006
+     out: 0.999985 0.500008 0.500008
+ [5] type=clut impl=clut  in(3)->out(4)
+     in : 0.999985 0.500008 0.500008
+     out: 0.000015 0.000015 0.000031 0.000000
+ [6] type=cvst impl=cvst  in(4)->out(4)
+     in : 0.000015 0.000015 0.000031 0.000000
+     out: 0.000015 0.000015 0.000031 0.000000
+ FINAL: 0.000015 0.000015 0.000031 0.000000
+
+>>> sRGB->CMYK cyan  transform->cmyk(70.6%,23.1%,0.4%,0.0%)
+
+=== walk cyan  (pipeline nIn=3 nOut=4) ===
+ [0] type=cvst impl=cvst  in(3)->out(3)
+     in : 0.000000 0.639216 0.941176
+     out: 0.000000 0.366250 0.871366
+ [1] type=matf impl=matf  in(3)->out(3)
+     in : 0.000000 0.366250 0.871366
+     out: 0.132855 0.157703 0.328829
+ [2] type=l2x  impl=l2x   in(3)->out(3)
+     in : 0.132855 0.157703 0.328829
+     out: 0.629610 0.443231 0.308586
+ [3] type=matf impl=4 2   in(3)->out(3)
+     in : 0.629610 0.443231 0.308586
+     out: 0.627160 0.441506 0.307386
+ [4] type=cvst impl=cvst  in(3)->out(3)
+     in : 0.627160 0.441506 0.307386
+     out: 0.629618 0.441505 0.307393
+ [5] type=clut impl=clut  in(3)->out(4)
+     in : 0.629618 0.441505 0.307393
+     out: 0.688563 0.201297 0.002457 0.000000
+ [6] type=cvst impl=cvst  in(4)->out(4)
+     in : 0.688563 0.201297 0.002457 0.000000
+     out: 0.707240 0.232959 0.002670 0.000000
+ FINAL: 0.707240 0.232959 0.002670 0.000000
+
+>>> sRGB->CMYK blue  transform->cmyk(94.5%,83.5%,0.0%,0.0%)
+
+>>> sRGB->CMYK black  transform->cmyk(86.7%,88.6%,84.7%,76.5%)
+
+>>> sRGB->CMYK green  transform->cmyk(69.0%,0.0%,98.8%,0.0%)

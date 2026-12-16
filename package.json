@@ -1,0 +1,21 @@
+{
+  "name": "pagekerner",
+  "version": "0.1.0",
+  "description": "Self-contained browser page-layout editor with Typst export",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs --dev",
+    "test": "node test/run.mjs",
+    "test:browser": "node test/browser-run.mjs",
+    "test:all": "node test/run.mjs && node test/browser-run.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "private": true
+}

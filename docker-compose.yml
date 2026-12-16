@@ -1,0 +1,19 @@
+# docker compose up --build        then open http://localhost:8080
+#
+# Change the host port with HOST_PORT=3000 docker compose up. The container always listens on 8080.
+# On Coolify, choose the "Docker Compose" build pack: it handles the public port and TLS itself,
+# so if it complains about the published port, delete the `ports:` block and keep `expose:`.
+services:
+  pagekerner:
+    build: .
+    image: pagekerner:0.1.0
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8080}:8080"
+    expose:
+      - "8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

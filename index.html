@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PageKerner — page layout with Typst export</title>
+<meta name="description" content="A self-contained browser page-layout editor that exports native Typst source and compiles PDF locally.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2315181d'/><polygon points='15,7.5 6,11.5 6,26.5 15,24.5' fill='%23e6e8eb'/><polygon points='17,7.5 26,11.5 26,26.5 17,24.5' fill='%238a9098'/><rect x='15' y='7.5' width='2' height='17' fill='%23d6182c'/></svg>">
+<link rel="stylesheet" href="src/ui/styles.css">
+<link rel="modulepreload" href="src/app.js">
+<link rel="modulepreload" href="src/render/fonts.js">
+<link rel="modulepreload" href="src/render/compose.js">
+</head>
+<body>
+<div id="root"></div>
+
+<div class="boot-screen" id="boot">
+  <div class="boot-inner">
+    <div class="boot-logo" id="boot-logo">
+      <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
+        <g class="fold-left"><polygon points="31,15 13,23 13,53 31,49" fill="#e6e8eb"/></g>
+        <g class="fold-right"><polygon points="33,15 51,23 51,53 33,49" fill="#8a9098"/></g>
+        <rect class="fold-spine" x="31" y="15" width="2" height="34" fill="#d6182c"/>
+      </svg>
+    </div>
+    <div class="boot-title">PageKerner</div>
+    <div class="boot-sub" id="boot-sub">Loading typefaces…</div>
+    <div class="progress boot-bar"><div id="boot-bar" style="width:4%"></div></div>
+  </div>
+</div>
+
+<script type="module">
+import { App } from './src/app.js';
+import { Fonts } from './src/render/fonts.js';
+import { loadFontManifest } from './src/export/engine.js';
+
+const sub = document.getElementById('boot-sub');
+const bar = document.getElementById('boot-bar');
+const setProgress = (p, msg) => {
+  bar.style.width = Math.round(p * 100) + '%';
+  if (msg) sub.textContent = msg;
+};
+
+async function start() {
+  try {
+    // Vendored extra families (Google Fonts instances) must be known to the
+    // registry before we fetch or style them.
+    setProgress(0.03, 'Discovering typefaces…');
+    await loadFontManifest();
+
+    // Web fonts for the UI and canvas fallback shaping.
+    setProgress(0.05, 'Loading interface typefaces…');
+    await Fonts.loadCSS('vendor/fonts-web');
+
+    // Raw binaries power both the metric parser and the Typst compiler.
+    setProgress(0.15, 'Parsing font metrics…');
+    await Fonts.load('vendor/fonts', (p) => setProgress(0.15 + p * 0.55));
+
+    setProgress(0.75, 'Building workspace…');
+    const app = new App();
+    window.app = app;                       // handy for debugging in the console
+    await app.mount(document.getElementById('root'));
+
+    setProgress(1, 'Ready');
+    const boot = document.getElementById('boot');
+    boot.style.transition = 'opacity .25s';
+    boot.style.opacity = '0';
+    setTimeout(() => boot.remove(), 260);
+  } catch (err) {
+    console.error(err);
+    sub.textContent = 'Startup failed: ' + err.message;
+    sub.style.color = '#e0483d';
+  }
+}
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+# Per-machine tool paths for the test suite (see test/env.mjs)
+test/local.json
+
+# Internal working notes (kept locally, not published)
+NOTES.md
+COLORCMS-STATE.md
+docs/
+
+tools/typst-wasm/target/
