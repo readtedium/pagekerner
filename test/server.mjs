@@ -27,6 +27,15 @@ try {
   r = await get(base + '/', { 'If-None-Match': 'W/"stale"' });
   ok(r.status === 200, 'a stale validator gets the full page');
 
+  // the page asks for modules under a fingerprint of the code, so stale copies cannot be mixed in
+  const html = await (await get(base + '/')).text();
+  const v = /from '\.\/(v\/[0-9a-f]{12})\/src\/app\.js'/.exec(html)?.[1];
+  ok(!!v && !/(from '\.\/|href=")src\//.test(html), `the page loads its code from a versioned path (${v})`);
+  r = await get(`${base}/${v}/src/render/fonts.js`);
+  ok(r.status === 200 && (await r.text()).includes('class FontRegistry'), 'the versioned path serves the module');
+  ok((await get(`${base}/${v}/vendor/wasm/typst-worker.js`)).status === 200, 'and what the modules reach by relative path');
+  ok((await get(`${base}/${v}/%2e%2e/%2e%2e/etc/passwd`)).status !== 200 || !(await (await get(`${base}/${v}/%2e%2e/%2e%2e/etc/passwd`)).text()).includes('root:'), 'the prefix opens nothing outside the app');
+
   const fonts = await (await get(base + '/vendor/fonts/manifest.json')).json();
   const fam = Object.values(fonts)[0];
   const anyFont = JSON.stringify(fam).match(/[\w./-]+\.(?:otf|ttf|woff2)/)?.[0];

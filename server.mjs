@@ -9,6 +9,8 @@
  * PORT=n pins the port (fails if taken); otherwise it starts at 8080 and takes the next free one.
  */
 import zlib from 'zlib';
+import { createHash } from 'crypto';
+import { readdir } from 'fs/promises';
 import { promisify } from 'util';
 import { createServer } from 'http';
 import { readFile, stat } from 'fs/promises';
@@ -56,6 +58,24 @@ function compressed(file, st, accept) {
   return hit.job;
 }
 
+// The modules import each other by relative path and their names never change, so anything that holds
+// on to old copies (a CDN, a proxy, a browser) could pair a new page with last week's code. The page
+// therefore asks for them under /v/<fingerprint of the code>/, which changes whenever the code does.
+async function fingerprint(dir, hash) {
+  for (const e of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = join(dir, e.name);
+    if (e.isDirectory()) await fingerprint(full, hash);
+    else hash.update(e.name).update(await readFile(full));
+  }
+  return hash;
+}
+const BUILD = DEV ? '' : await (async () => {
+  const hash = createHash('sha256');
+  for (const dir of ['src', 'vendor/wasm']) await fingerprint(join(ROOT, dir), hash);
+  return hash.digest('hex').slice(0, 12);
+})();
+const versioned = html => html.replace(/(href="|from ')(\.\/)?src\//g, (m, lead, dot) => `${lead}${dot || ''}v/${BUILD}/src/`);
+
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -75,6 +95,7 @@ const server = createServer(async (req, res) => {
       clients.add(res); req.on('close', () => clients.delete(res));
       return;
     }
+    path = path.replace(/^\/v\/[0-9a-f]+\//, '/');
     if (path === '/') path = '/index.html';
     const file = join(ROOT, normalize(path).replace(/^(\.\.[/\\])+/, ''));
     if (file !== ROOT && !file.startsWith(ROOT + sep)) { res.writeHead(403).end('Forbidden'); return; }
@@ -103,13 +124,17 @@ const server = createServer(async (req, res) => {
       // else (pages, modules, the wasm and its glue, which must stay in step) is revalidated: the ETag
       // makes that a 304 with no body unless the file really changed.
       headers['Cache-Control'] = LONG_CACHE.has(extname(target)) ? 'public, max-age=604800' : 'no-cache';
-      headers.ETag = `W/"${sst.size.toString(16)}-${Math.floor(sst.mtimeMs).toString(16)}${enc ? '-' + enc : ''}"`;
+      const page = target.endsWith('index.html') ? `-${BUILD}` : '';
+      headers.ETag = `W/"${sst.size.toString(16)}-${Math.floor(sst.mtimeMs).toString(16)}${page}${enc ? '-' + enc : ''}"`;
       const inm = req.headers['if-none-match'];
       if (inm && inm.split(',').some(t => t.trim() === headers.ETag || t.trim() === '*')) { res.writeHead(304, headers).end(); return; }
     }
 
     let data;
-    if (!DEV && !enc && COMPRESSIBLE.has(extname(target)) && /\bgzip\b|\bbr\b/.test(accept)) {
+    if (!DEV && target.endsWith('index.html')) {
+      data = Buffer.from(versioned(await readFile(target, 'utf8')));
+      enc = '';
+    } else if (!DEV && !enc && COMPRESSIBLE.has(extname(target)) && /\bgzip\b|\bbr\b/.test(accept)) {
       ({ data, enc } = await compressed(target, st, accept));
       headers.ETag = headers.ETag.replace(/"$/, `-${enc}"`);
       const inm = req.headers['if-none-match'];
