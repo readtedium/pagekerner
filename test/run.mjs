@@ -21,6 +21,7 @@ const suites = [
   ['export as Typst package', 'package-export.mjs'],
   ['starter templates', 'templates.mjs'],
   ['static server', 'server.mjs'],
+  ['markdown', 'markdown.mjs'],
 ];
 
 // Syntax-check every module before running the suites.

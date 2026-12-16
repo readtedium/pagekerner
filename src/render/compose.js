@@ -18,6 +18,33 @@ const NBSP = '\u00A0';
 const ZERO_WIDTH = /[\u200B\u200C\u200D\uFEFF]/;
 
 /** Flatten a story's blocks into measurable items with resolved attributes. */
+/** The number a numbered paragraph carries: its place in the unbroken list it belongs to. */
+export function listNumber(doc, blocks, index) {
+  const indent = doc.blockPara(blocks[index]).leftIndent || 0;
+  let n = 1, first = blocks[index];
+  for (let i = index - 1; i >= 0; i--) {
+    const p = doc.blockPara(blocks[i]), at = p.leftIndent || 0;
+    if (at > indent) continue;                              // a sub-list in between
+    if (at < indent || p.bullet?.kind !== 'number') break;
+    n++; first = blocks[i];
+  }
+  // A list carried over from another frame says where it picks up.
+  return (doc.blockPara(first).bullet?.start || 1) + n - 1;
+}
+
+/** The bullet or number hung beside a list paragraph, and the room it takes. */
+function listMarker(doc, blocks, index, para) {
+  const kind = para.bullet?.kind;
+  if (kind !== 'bullet' && kind !== 'number') return null;
+  const char = doc.runChar(blocks[index], blocks[index].runs?.[0] || {});
+  const pattern = para.bullet.numbering || '1.';
+  const text = kind === 'bullet' ? (para.bullet.marker || '\u2022') : pattern.replace(/1/, String(listNumber(doc, blocks, index)));
+  const plain = { ...char, style: 'normal', weight: 400, link: null, case: 'normal' };
+  // Typst's list: the marker, then half an em, then the text.
+  const width = measureWord(text, plain);
+  return { text, char: plain, width, indent: width + effectiveSize(char) * 0.5 };
+}
+
 export function buildItems(doc, story, opts = {}) {
   const items = [];
   const blocks = story.blocks || [];
@@ -48,7 +75,8 @@ export function buildItems(doc, story, opts = {}) {
       runBase += raw.length;
     }
     if (!blockItems.length) blockItems.push({ kind: 'empty', char: doc.runChar(block, block.runs?.[0] || {}), para, blockIndex: bi });
-    items.push({ blockIndex: bi, block, para, items: blockItems });
+    const marker = listMarker(doc, blocks, bi, para);
+    items.push({ blockIndex: bi, block, para: marker ? { ...para, firstIndent: 0 } : para, items: blockItems, marker });
   }
   return items;
 }
@@ -75,9 +103,9 @@ function tokenize(text) {
     if (ch === '\n' || ch === '\u2028') {
       flush('word', i); out.push({ type: 'break', text: '\n', start: i }); i++; start = i; continue;
     }
-    if (ch === ' ' || ch === '\t' || ch === NBSP) {
+    if (ch === ' ' || ch === '\t') {          // a no-break space stays inside its word
       flush('word', i);
-      let j = i; while (j < text.length && (text[j] === ' ' || text[j] === '\t' || text[j] === NBSP)) j++;
+      let j = i; while (j < text.length && (text[j] === ' ' || text[j] === '\t')) j++;
       out.push({ type: 'space', text: text.slice(i, j), start: i });
       i = j; start = i; continue;
     }

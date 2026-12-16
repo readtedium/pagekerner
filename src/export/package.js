@@ -107,6 +107,7 @@ export function buildTypstPackage(doc, meta) {
     const sets = ex.parSets(p);
     const ta = ex.textArgs({ ...defaultChar(), ...(p.charAttrs || {}) });
     if (ta) sets.push(`set text(${ta})`);
+    if (p.outlineLevel > 0) sets.push(ex.headingShow(p));
     para.push({ id: psName(st.name), name: st.name,
       code: `#let ${'%ID%'}(body) = {${sets.length ? '\n  ' + sets.join('\n  ') + '\n' : ''}  body\n}` });
   }

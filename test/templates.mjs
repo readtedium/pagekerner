@@ -146,7 +146,7 @@ console.log('--- paragraph spacing of zero is exported explicitly');
   d.story(f.storyId).blocks = ['one', 'two'].map((t, i) => ({ id: 'b' + i, paraStyle: st.id, paraOverrides: {}, runs: [{ id: 'r' + i, text: t, charStyle: null, attrs: {} }], label: null, footnoteRefs: [] }));
   d.addFrame(d.pages[0].id, f);
   const src = exportSrc(d);
-  ok((src.match(/#block\(above: 0pt, below: 0pt, width: 100%\)/g) || []).length === 2, 'two zero-spacing paragraphs are each wrapped with above/below 0pt');
+  ok((src.match(/#block\((inset: \(bottom: [\d.]+pt\), )?above: 0pt, below: 0pt, width: 100%\)/g) || []).length === 2, 'two zero-spacing paragraphs are each wrapped with above/below 0pt');
   const back = new D.Document(JSON.parse(JSON.stringify(P.parseTypstSource(src, { preserved: d.toJSON() }).data)));
   const para = back.resolveParaStyle(back.story(back.pages[0].frames[0].storyId).blocks[0].paraStyle);
   ok((para.spaceAfter || 0) === 0 && stable(exportSrc(back)) === stable(src), 'zero spacing survives the code round trip');

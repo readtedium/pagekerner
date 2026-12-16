@@ -19,7 +19,8 @@ import { typColor, typGradient, toRgb, rgbToHex, withTint } from '../core/color.
 import { PDF_BLEND, sentinelBytes } from './pdf-blend.js';
 import * as cms from '../core/colorcms.js';
 import { Fonts } from '../render/fonts.js';
-import { frameRegions, buildItems, composeParagraph, leadingPt, SMALLCAPS_SCALE } from '../render/compose.js';
+import { frameRegions, buildItems, composeParagraph, leadingPt, listNumber, SMALLCAPS_SCALE } from '../render/compose.js';
+import { CODE_FONT } from '../doc/markdown-blocks.js';
 
 /** Escape a string for Typst markup mode. */
 export function escMarkup(s) {
@@ -294,6 +295,7 @@ export class TypstExporter {
       const sets = this.parSets(p);
       const ta = this.textArgs({ ...defaultChar(), ...(p.charAttrs || {}) });
       if (ta) sets.push(`set text(${ta})`);
+      if (p.outlineLevel > 0) sets.push(this.headingShow(p));
       out.push(`#let ${name}(body) = {${sets.length ? '\n  ' + sets.join('\n  ') + '\n' : ''}  body\n}`);
     }
     for (const st of d.charStyles) {
@@ -305,6 +307,16 @@ export class TypstExporter {
     return out.join('\n');
   }
 
+  /**
+   * Typst enlarges and emboldens headings on its own (1.4em at level 1). This states the style's size
+   * and weight for them, so a heading looks the way it does on the canvas. It follows the style's own
+   * `set text`, which is the line to edit.
+   */
+  headingShow(p, char = p.charAttrs) {
+    const c = { ...defaultChar(), ...(char || {}) };
+    return `show heading: set text(size: ${typLen(c.size)}, weight: ${c.weight ?? 400})`;
+  }
+
   /** `set` rules expressing a paragraph style. */
   parSets(p, char = null) {
     const sets = [];
@@ -313,7 +325,8 @@ export class TypstExporter {
     else parArgs.push('justify: false');
     if (p.leadingMode === 'pt') parArgs.push(`leading: ${typLen(p.leading)}`);
     else parArgs.push(`leading: ${round(p.leading ?? 0.65, 4)}em`);
-    if (p.firstIndent) parArgs.push(`first-line-indent: ${typLen(p.firstIndent)}`);
+    // `all: true` because each paragraph is its own block, and Typst would otherwise skip the first.
+    if (p.firstIndent) parArgs.push(`first-line-indent: (amount: ${typLen(p.firstIndent)}, all: true)`);
     sets.push(`set par(${parArgs.join(', ')})`);
     // Hyphenation is a `text` parameter in Typst, not `par`.
     sets.push(`set text(hyphenate: ${p.hyphenate !== false})`);
@@ -829,6 +842,11 @@ export class TypstExporter {
     // clip visually via the frame box (Typst reflows within the given width).
     let sets = this.parSets(p);
     if (fn) { const inStyle = new Set(this.parSets(baseP)); sets = sets.filter(x => !inStyle.has(x)); }
+    // A heading with no style, or one that departs from its style's size or weight, says so itself.
+    if (level > 0) {
+      const own = this.headingShow(p, doc.runChar(b, runs[0] || {}));
+      if (!fn || !baseP.outlineLevel || own !== this.headingShow(baseP)) sets.push(own);
+    }
     const label = b.label ? ` <${sanitizeLabel(b.label)}>` : '';
 
     let body;
@@ -837,7 +855,10 @@ export class TypstExporter {
     } else if (p.bullet?.kind === 'bullet') {
       body = `#list(marker: [${escMarkup(p.bullet.marker || '•')}])[${content}]`;
     } else if (p.bullet?.kind === 'number') {
-      body = `#enum(numbering: "${escStr(p.bullet.numbering || '1.')}")[${content}]`;
+      // Each paragraph is its own list, so it has to be told its number.
+      const story = Object.values(doc.data.stories).find(s => s.blocks.some(x => x.id === b.id));
+      const n = story ? listNumber(doc, story.blocks, story.blocks.findIndex(x => x.id === b.id)) : 1;
+      body = `#enum(${n > 1 ? `start: ${n}, ` : ''}numbering: "${escStr(p.bullet.numbering || '1.')}")[${content}]`;
     } else if (p.bullet?.kind === 'term') {
       body = `#terms[${content}]`;
     } else {
@@ -852,9 +873,14 @@ export class TypstExporter {
     const styled = fn ? `#${fn}[${body}]` : body;
     const inner = `${marker}${sets.map(s => '#' + s).join('\n')}${sets.length ? '\n' : ''}${styled}`;
     const blockArgs = [];
-    if (p.leftIndent || p.rightIndent) {
-      blockArgs.push(`inset: (left: ${typLen(p.leftIndent || 0)}, right: ${typLen(p.rightIndent || 0)})`);
-    }
+    // On the canvas, as in InDesign, a paragraph's last line keeps its leading before whatever follows.
+    // Typst blocks end at the baseline, so carry that space inside the block. (Not after the last
+    // paragraph, where it would push bottom-aligned text up; not on shaded ones, whose inset is taken.)
+    const trail = p.shading?.inset ? 0 : this.trailingLeading(b, p);
+    const inset = [];
+    if (p.leftIndent || p.rightIndent) inset.push(`left: ${typLen(p.leftIndent || 0)}`, `right: ${typLen(p.rightIndent || 0)}`);
+    if (trail > 0) inset.push(`bottom: ${typLen(trail)}`);
+    if (inset.length) blockArgs.push(`inset: (${inset.join(', ')})`);
     // Always explicit: left out, a zero would fall back to Typst's own paragraph spacing (1.2em) while the
     // canvas, which has none, shows the paragraphs tight.
     blockArgs.push(`above: ${typLen(p.spaceBefore || 0)}`, `below: ${typLen(p.spaceAfter || 0)}`);
@@ -871,6 +897,14 @@ export class TypstExporter {
       return `#block(${blockArgs.join(', ')}, width: 100%)[\n${indent(inner, 2)}\n]`;
     }
     return `#[\n${indent(inner, 2)}\n]`;
+  }
+
+  trailingLeading(b, p) {
+    const story = Object.values(this.doc.data.stories).find(x => x.blocks.some(y => y.id === b.id));
+    if (!story || story.blocks.at(-1).id === b.id) return 0;
+    const c = this.doc.runChar(b, b.runs?.at(-1) || {});
+    if (p.leadingMode === 'pt') return Math.max(0, p.leading - Fonts.metrics(c.font, c.size, c.weight, c.style).capHeight);
+    return c.size * (p.leading ?? 0.65);
   }
 
   /** Emit a character run with all its attributes. */
@@ -901,6 +935,7 @@ export class TypstExporter {
       return text.split(/[\n\u2028]/).map(seg => (seg ? this.run(seg, c, run, base) : '')).join('#linebreak();');
     }
     let t = escMarkup(text);
+    if (c.font === CODE_FONT) t = t.replace(/["']/g, '\\$&');   // code keeps its straight quotes
     // Case transforms are real Typst functions (keeps text searchable).
     if (c.case === 'upper') t = `#upper[${t}]`;
     else if (c.case === 'lower') t = `#lower[${t}]`;

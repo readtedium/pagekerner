@@ -36,6 +36,7 @@ npm run dev
 Open the address it prints. Chrome and Chromium are what it has been tested in; Firefox and Safari are untested. There is nothing to install. Some things worth poking at:
 
 - **File ▸ New from Template…** for an invoice, a zine, a calendar or a flyer, then change anything: they are ordinary documents.
+- **Paste Markdown** into a text box, or onto the empty canvas, and it is set in your paragraph styles: headings, bold and italic, links, lists, quotes and code. A long document gets as many pages as it needs. **File ▸ Import Markdown…** does the same from a file, and ⇧⌘V pastes it as plain text. Tables arrive as lines of text, and images as their alt text.
 - The **Design | Code** switch in the top bar (or ⌘/): edit the Typst beside the page and watch the canvas follow. Break the code on purpose and see the error.
 - **Window ▸ Type Styles**: change a font or size on a style, and every paragraph using it follows, with no code.
 - **Right-click** anything for cut, copy and paste, and **Copy as Typst** (⌥⌘C) to put selected text or frames on the clipboard as Typst. The Typst it writes for the starter templates has been pasted into another Typst editor, Typesetter, without changes.

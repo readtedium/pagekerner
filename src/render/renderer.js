@@ -464,24 +464,29 @@ export class Renderer {
     const out = { regions, lines: [], overset: false };
     let bi = 0, li = 0;
     for (const reg of regions) {
-      let y = reg.y;
+      let y = reg.y, gap = null;                      // space the previous paragraph asked for below it
       while (bi < items.length) {
         const P = items[bi];
         const indent = P.para.firstIndent || 0;
-        const lines = composeParagraph(P, P.para, reg.w, { firstWidth: reg.w - indent });
+        const left = (P.para.leftIndent || 0) + (P.marker?.indent || 0);
+        const width = Math.max(1, reg.w - left - (P.para.rightIndent || 0));
+        const lines = composeParagraph(P, P.para, width, { firstWidth: width - indent });
+        // Neighbouring block spacing does not add up in Typst: the larger of the two wins.
+        if (li === 0 && gap != null) y += Math.max(gap, P.para.spaceBefore || 0);
+        gap = null;
         if (!lines.length) { bi++; li = 0; continue; }
         const from = li;
         let placedAny = false;
         for (let k = from; k < lines.length; k++) {
           const L = lines[k];
           if (y + L.leading > reg.y + reg.h + 0.5) break;
-          out.lines.push({ ...L, y: y + (L.capHeight ?? L.ascent), x: reg.x + (k === 0 ? indent : 0), blockIndex: P.blockIndex, lineIndex: k, region: reg });
+          out.lines.push({ ...L, y: y + (L.capHeight ?? L.ascent), x: reg.x + left + (k === 0 ? indent : 0), blockIndex: P.blockIndex, lineIndex: k, region: reg, marker: k === 0 ? P.marker : null });
           y += L.leading;
           placedAny = true;
           li = k + 1;
         }
         if (!placedAny) break;
-        if (li >= lines.length) { bi++; li = 0; y += P.para.spaceAfter || 0; }
+        if (li >= lines.length) { bi++; li = 0; gap = P.para.spaceAfter || 0; }
         else break;
       }
     }
@@ -541,6 +546,11 @@ export class Renderer {
   }
 
   drawLineText(L, f, state, editing) {
+    if (L.marker) {
+      const { text, char, indent, width } = L.marker;
+      const item = { kind: 'word', text, char, x: 0, w: width, renderWidth: width, blockOffset: 0, runOffset: 0 };
+      this.drawLineText({ ...L, marker: null, x: L.x - indent, items: [item] }, f, state, false);
+    }
     const ctx = this.ctx, v = this.view;
     const zoomPx = v.zoom;
     for (const it of L.items) {

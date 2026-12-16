@@ -4,7 +4,9 @@
 import { Document, defaultChar, defaultPara, starPoints, regularPolygon, shapePoints, setFrameSize } from './doc/document.js';
 import { Renderer, THEME } from './render/renderer.js';
 import { Fonts, fontFamilies, parseFont, familiesIn } from './render/fonts.js';
-import { frameRegions, buildItems, composeParagraph } from './render/compose.js';
+import { frameRegions, buildItems, composeParagraph, listNumber } from './render/compose.js';
+import { looksLikeMarkdown, parseMarkdown } from './core/markdown.js';
+import { blocksFromMarkdown } from './doc/markdown-blocks.js';
 import { Interaction, TOOLS } from './tools/interaction.js';
 import { Panels } from './panels/panels.js';
 import { TypstExporter, bytesToBase64 } from './export/typst.js';
@@ -250,6 +252,7 @@ export class App {
       { label: 'New Document…', shortcut: '⌘N', action: () => this.newDocDialog() },
       { label: 'New from Template…', action: () => this.templateDialog() },
       { label: 'Open…', shortcut: '⌘O', action: () => this.openDoc() },
+      { label: 'Import Markdown…', action: async () => { const file = await pickFile('.md,.markdown,.txt'); if (file) this.importMarkdown(await file.text()); } },
       { label: 'Save (.zip)', shortcut: '⌘S', action: () => this.saveDoc() },
       { sep: true },
       { label: 'Place Image…', shortcut: '⌘D', action: () => this.placeImage() },
@@ -1161,8 +1164,90 @@ export class App {
     this.requestDraw();
   }
 
+  /** Markdown pasted into a text frame: formatted with the document's styles, at the caret. */
+  insertMarkdown(text) {
+    const story = this.editingStory;
+    const items = parseMarkdown(text);
+    if (!story || !this.caret || !items.length) return;
+    this.doc.transaction('Paste Markdown', () => {
+      if (this.caretAnchor && (this.caretAnchor.blockIndex !== this.caret.blockIndex || this.caretAnchor.offset !== this.caret.offset)) {
+        this.deleteTextSelection();
+      }
+      const at = this.caret, cur = story.blocks[at.blockIndex];
+      const blocks = blocksFromMarkdown(this.doc, items, { bodyStyle: cur.paraStyle });
+      const head = sliceRuns(cur.runs, 0, at.offset), tail = sliceRuns(cur.runs, at.offset);
+      const has = runs => runs.some(r => r.text);
+      // One plain paragraph is a phrase being pasted mid-sentence: keep the paragraph it lands in.
+      if (items.length === 1 && items[0].type === 'para') {
+        // Markdown trims a paragraph; a phrase pasted mid-sentence needs its spaces.
+        const [lead] = /^[ \t]*/.exec(text), [trail] = /[ \t]*$/.exec(text), first = blocks[0].runs[0], end = blocks[0].runs.at(-1);
+        first.text = lead + first.text; end.text += trail;
+        const runs = [...head, ...blocks[0].runs, ...tail].filter(r => r.text);
+        cur.runs = runs.length ? runs : head;
+        this.caret = { blockIndex: at.blockIndex, offset: at.offset + this.blockLength(blocks[0]) };
+      } else {
+        const before = has(head) ? [{ ...cur, runs: head }] : [];
+        const after = has(tail) ? [{ ...clone(cur), id: uid('blk'), label: null, runs: tail }] : [];
+        story.blocks.splice(at.blockIndex, 1, ...before, ...blocks, ...after);
+        const last = at.blockIndex + before.length + blocks.length - 1;
+        this.caret = { blockIndex: last, offset: this.blockLength(story.blocks[last]) };
+      }
+      this.caretAnchor = { ...this.caret };
+    });
+    this._vmove = null;
+    this.renderer.invalidate();
+    this.resetCaretBlink();
+    this.requestDraw();
+    toast('Formatted as Markdown. ⌘Z undoes it; ⇧⌘V pastes plain text', 'info', 3200);
+  }
+
+  /** A whole Markdown document, flowed into one text frame per page, on as many pages as it takes. */
+  async importMarkdown(text) {
+    const items = parseMarkdown(text);
+    if (!items.length) { toast('Nothing to import', 'warn'); return; }
+    await Fonts.ensure(['JetBrains Mono', ...familiesIn(this.doc.data)]);
+    this.exitTextEdit();
+    const made = [];
+    this.doc.transaction('Import Markdown', () => {
+      let rest = blocksFromMarkdown(this.doc, items);
+      let index = this.currentPageIndex();
+      if (this.doc.pages[index].frames.length) { this.doc.addPage(index); index++; }
+      while (rest.length) {
+        const page = this.doc.pages[index];
+        const frame = this.doc.makeFrame('text', this.doc.contentRect(page), { layer: this.activeLayer, props: { fill: NONE } });
+        const story = this.doc.story(frame.storyId);
+        const overflows = n => {
+          story.blocks = rest.slice(0, n);
+          this.renderer.invalidate();
+          return this.renderer.layoutFor(frame, { x: 0, y: 0 }).overset;
+        };
+        let lo = 1, hi = rest.length;
+        while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (overflows(mid)) hi = mid - 1; else lo = mid; }
+        // A heading does not stay behind at the foot of a page.
+        while (lo > 1 && lo < rest.length && this.doc.blockPara(rest[lo - 1]).outlineLevel) lo--;
+        const next = rest.slice(lo);
+        // A numbered list carried over keeps counting.
+        if (next.length && this.doc.blockPara(next[0]).bullet?.kind === 'number') {
+          next[0].paraOverrides.bullet = { ...next[0].paraOverrides.bullet, start: listNumber(this.doc, rest, lo) };
+        }
+        story.blocks = rest.slice(0, lo);
+        page.frames.push(frame);
+        made.push(frame.id);
+        rest = next;
+        if (rest.length) { this.doc.addPage(index); index++; }
+      }
+    });
+    this.relayout();
+    this.setSelection(made.slice(0, 1));
+    this.panels.refreshAll();
+    this.requestDraw();
+    toast(`Markdown imported: ${made.length} page${made.length > 1 ? 's' : ''}`, 'ok');
+  }
+
   onEditKey(e) {
     if (!this.editingFrameId) return;
+    // ⇧⌘V: the paste event that follows stays plain.
+    this._plainPaste = (e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyV';
     e.stopPropagation();
     const story = this.editingStory;
     if (!story || !this.caret) return;
@@ -1327,6 +1412,7 @@ export class App {
     if (!this.editingFrameId || !this.caret) return;
     const story = this.editingStory;
     if (!story) return;
+    if (!this._plainPaste && looksLikeMarkdown(text)) { this.insertMarkdown(text); return; }
     const parts = String(text).replace(/\r\n?/g, '\n').split('\n');
     this.doc.transaction('Paste text', () => {
       if (this.caretAnchor && (this.caretAnchor.blockIndex !== this.caret.blockIndex || this.caretAnchor.offset !== this.caret.offset)) {
@@ -1487,6 +1573,13 @@ export class App {
       const found = this.doc.findFrame(id);
       return found ? clone(found.frame) : null;
     }).filter(Boolean);
+    // Also take over the system clipboard, so that ⌘V pastes these frames and not whatever was there.
+    if (this.clipboard.length) {
+      try {
+        this._wroteClip = this.typstForSelection();
+        navigator.clipboard?.writeText(this._wroteClip).catch(() => {});
+      } catch { this._wroteClip = null; }
+    }
     toast(`${this.clipboard.length} object(s) copied`, 'info', 1400);
   }
   cut() {
@@ -1882,6 +1975,13 @@ export class App {
   }
 
   bindKeys() {
+    window.addEventListener('paste', e => {
+      if (e.target.matches?.('input, textarea, select') || this.editingFrameId || document.querySelector('.modal')) return;
+      e.preventDefault();
+      const text = e.clipboardData?.getData('text/plain') || '';
+      const ours = text.replace(/\r\n/g, '\n') === this._wroteClip;
+      if (!ours && looksLikeMarkdown(text)) this.importMarkdown(text); else this.paste();
+    });
     window.addEventListener('keydown', e => {
       if (e.target.matches('input, textarea, select')) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1894,7 +1994,7 @@ export class App {
         if (k === 'c' && e.altKey) { e.preventDefault(); this.copyAsTypst(); return; }
         if (k === 'c') { e.preventDefault(); this.copy(); return; }
         if (k === 'x') { e.preventDefault(); this.cut(); return; }
-        if (k === 'v') { e.preventDefault(); this.paste(); return; }
+        if (k === 'v') return;                          // handled by the paste event, which carries the text
         if (k === 'd') { e.preventDefault(); e.altKey ? this.duplicate() : this.placeImage(); return; }
         if (k === 'g') { e.preventDefault(); e.shiftKey ? this.ungroup() : this.group(); return; }
         if (k === 's') { e.preventDefault(); this.saveDoc(); return; }
@@ -2089,7 +2189,7 @@ export class App {
       ['M / L / P', 'Rectangle / Ellipse / Polygon'], ['\\', 'Line tool'], ['N', 'Pen tool'],
       ['I / K', 'Eyedropper / Measure'], ['H or Space', 'Pan'], ['Z (Alt: out)', 'Zoom'],
       ['⌘ + / − / 0', 'Zoom in / out / fit'], ['W', 'Preview mode'],
-      ['⌘Z / ⇧⌘Z', 'Undo / Redo'], ['⌘C / ⌘X / ⌘V', 'Copy / Cut / Paste'],
+      ['⌘Z / ⇧⌘Z', 'Undo / Redo'], ['⌘C / ⌘X / ⌘V', 'Copy / Cut / Paste'], ['⇧⌘V', 'Paste Markdown as plain text'],
       ['⌥⌘D', 'Duplicate'], ['⌘G / ⇧⌘G', 'Group / Ungroup'],
       ['⌘] / ⌘[', 'Bring forward / send backward'], ['⇧⌘] / ⇧⌘[', 'Front / back'],
       ['Arrows (+Shift)', 'Nudge 1pt (10pt)'], ['⌘A / ⇧⌘A', 'Select all / none'],

@@ -552,7 +552,12 @@ function applySetRule(attrs, r) {
       if (m) { attrs.leading = parseFloat(m[1]); attrs.leadingMode = 'em'; }
       else { const v = asLen(a.keys.leading); if (v != null) { attrs.leading = v; attrs.leadingMode = 'pt'; } }
     }
-    if (a.keys['first-line-indent'] != null) { const v = asLen(a.keys['first-line-indent']); if (v != null) attrs.firstIndent = v; }
+    if (a.keys['first-line-indent'] != null) {
+      // a length, or `(amount: …, all: …)`
+      const raw = a.keys['first-line-indent'];
+      const v = asLen(/amount:\s*([^,)]+)/.exec(raw)?.[1] ?? raw);
+      if (v != null) attrs.firstIndent = v;
+    }
   } else if (r.target === 'text') {
     if (a.keys.hyphenate != null) attrs.hyphenate = a.keys.hyphenate !== 'false';
     const char = textAttrsFromArgs(r.args);
@@ -570,8 +575,12 @@ function endOfLine(s, i) {
   return nl < 0 ? s.length : nl;
 }
 
+/** The exporter's note to Typst to leave a heading's size alone: it repeats the style, and is not an edit. */
+const HEADING_SHOW = /#?show heading: set text\([^\n]*\)/g;
+
 /** Collect `#set` rules inside a `#let ps-…(body) = { … }` function body. */
 function collectSets(inner) {
+  inner = inner.replace(HEADING_SHOW, '');
   const attrs = {};
   let i = 0;
   while (i < inner.length) {
@@ -621,6 +630,7 @@ function paraStyleFor(p, data) {
 /** Parse one paragraph block's inner markup (set rules + body) into a block. */
 function parseBlockItem(inner, data, note) {
   // Exporter marker: `// style: <name>` on the first line links the paragraph to its style.
+  inner = inner.replace(HEADING_SHOW, '');
   let styleName = null;
   const mm = /^\s*\/\/ style: ([^\n]*)\n/.exec(inner);
   if (mm) { styleName = mm[1].trim(); inner = inner.slice(mm[0].length); }
@@ -674,6 +684,8 @@ function parseBlockItem(inner, data, note) {
       if (call.name === 'enum') {
         const a = parseArgList(call.args);
         bullet = { kind: 'number', numbering: (a.keys.numbering != null ? asString(a.keys.numbering) : null) || '1.' };
+        const start = parseInt(a.keys.start, 10);
+        if (start > 1) bullet.start = start;
         const br = matchBracket(inner, call.end);
         body = br >= 0 ? inner.slice(call.end + 1, br) : '';
         break;
