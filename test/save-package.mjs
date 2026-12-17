@@ -114,6 +114,24 @@ console.log('--- bad input degrades politely');
   ok(threw, 'a file that is not a zip is rejected with a readable message');
 }
 
+console.log('--- code the editor cannot model');
+{
+  const loop = main.split('\n\n// ── PageKerner')[0] + '\n#for i in range(3) [ #i ]\n';
+  const saved = await K.readZip(await K.packDocument(doc.toJSON(), loop, { code: true, files: new Map([['data.csv', new Uint8Array([49])]]) }));
+  const text = new TextDecoder().decode(saved.get('main.typ'));
+  ok(saved.has('assets/a1.png') && saved.has('data.csv'), 'a save from the compiled view keeps images and other files');
+  const r = await K.openTypst(text, saved, { check: async () => {} });
+  ok(r.how === 'code' && /#for i/.test(r.source), 'it reopens as code, not as the layout behind it');
+  ok(norm(r.data) === norm(doc.toJSON()), 'styles, masters, swatches and guides come back with it');
+  const bad = await K.openTypst(text, saved, { check: async () => { throw new Error('line 1: nope'); } });
+  ok(bad.how === 'code' && /#for i/.test(bad.source) && /nope/.test(bad.warnings[0]), 'code that no longer compiles still opens as code, with the error');
+  const bare = await K.openTypst('#for i in range(3) [ #i ]', new Map(), { check: async () => {} });
+  ok(bare.how === 'code' && bare.data === null, 'a plain .typ the editor cannot model opens as code with no layout');
+  let why = '';
+  try { await K.openTypst('#for i in', new Map(), { check: async () => { throw new Error('line 1: expected expression'); } }); } catch (e) { why = e.message; }
+  ok(/expected/.test(why), 'a file that neither compiles nor parses is refused');
+}
+
 console.log('--- zips made by other tools');
 {
   // A folder zipped by hand: deflate-compressed, nested under one directory.

@@ -5,6 +5,7 @@
  * Coordinate system: points, origin at each page's top-left, y grows down.
  * Frames live on a page (or a master) and belong to a layer.
  */
+import { regenerate } from './generators.js';
 import { Emitter, uid, clone } from '../core/events.js';
 import { PAPERS } from '../core/units.js';
 import { defaultSwatches, rgb, cmyk, NONE } from '../core/color.js';
@@ -569,7 +570,16 @@ export function setFrameSize(f, w, h) {
   if (f.points) f.points = f.points.map(p => ({ x: p.x * sx, y: p.y * sy }));
   if (f.line) f.line = { x1: f.line.x1 * sx, y1: f.line.y1 * sy, x2: f.line.x2 * sx, y2: f.line.y2 * sy };
   f.w = w; f.h = h;
+  if (f.gen) regenerate(f);       // a formula redraws at the new size rather than stretching
+  else if (f.path) f.path = { ...f.path, cmds: f.path.cmds.map(c => scaleCmd(c, sx, sy)) };
 }
+
+export const scaleCmd = (c, sx, sy) => {
+  const o = { ...c };
+  for (const k of ['x', 'x1', 'x2']) if (k in o) o[k] *= sx;
+  for (const k of ['y', 'y1', 'y2']) if (k in o) o[k] *= sy;
+  return o;
+};
 
 export function regularPolygon(w, h, sides = 6) {
   const cx = w / 2, cy = h / 2, pts = [];

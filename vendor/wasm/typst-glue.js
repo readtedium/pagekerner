@@ -58,6 +58,30 @@ export class TypstCompiler {
         const ret = wasm.typstcompiler_font_families(this.__wbg_ptr);
         return ret;
     }
+    /**
+     * Compile Typst markup and describe where everything landed, as JSON.
+     * @param {string} source
+     * @param {Array<any>} paths
+     * @param {Array<any>} data
+     * @returns {any}
+     */
+    layout_json(source, paths, data) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            const ptr0 = passStringToWasm0(source, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.typstcompiler_layout_json(retptr, this.__wbg_ptr, ptr0, len0, paths, data);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeFromExternrefTable0(r1);
+            }
+            return takeFromExternrefTable0(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
     constructor() {
         const ret = wasm.typstcompiler_new();
         this.__wbg_ptr = ret;

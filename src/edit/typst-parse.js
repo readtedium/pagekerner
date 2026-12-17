@@ -15,6 +15,7 @@
  * next to the bracket form, and anything unrecognisable degrades to a
  * diagnostic instead of throwing.
  */
+import { cornerShift } from '../core/units.js';
 import { uid, clone } from '../core/events.js';
 import { parseLen } from '../core/units.js';
 import { NONE } from '../core/color.js';
@@ -195,14 +196,16 @@ function asLen(v) {
 function asColor(v) {
   const s = String(v).trim();
   if (!s || s === 'none') return NONE;
+  const faded = /^([\s\S]+)\.transparentize\(\s*([\d.]+)%\s*\)$/.exec(s);
+  if (faded) { const c = asColor(faded[1]); return c?.space ? { ...c, a: 1 - faded[2] / 100 } : c; }
   if (s === 'black') return { space: 'cmyk', c: 0, m: 0, y: 0, k: 100 };
   if (s === 'white') return { space: 'rgb', r: 255, g: 255, b: 255 };
   let m = /^rgb\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/.exec(s);
   if (m) return { space: 'rgb', r: +m[1], g: +m[2], b: +m[3] };
   m = /^cmyk\(\s*([\d.]+)%\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*\)$/.exec(s);
   if (m) return { space: 'cmyk', c: +m[1], m: +m[2], y: +m[3], k: +m[4] };
-  m = /^luma\(\s*([\d.]+)\s*\)$/.exec(s);
-  if (m) return { space: 'gray', l: +m[1] / 2.55 };
+  m = /^luma\(\s*([\d.]+)(%?)\s*\)$/.exec(s);
+  if (m) return { space: 'gray', l: m[2] ? +m[1] : +m[1] / 2.55 };
   if (s.startsWith('gradient.')) return parseGradient(s);
   return null;
 }
@@ -330,7 +333,7 @@ function unwrapTransforms(raw) {
     let m = /^#rotate\(\s*(-?[\d.]+)deg\s*,\s*reflow:\s*false\s*,\s*origin:\s*top\s*\+\s*left\s*\)\s*\[/.exec(s);
     if (m) {
       const close = matchBracket(s, m[0].length - 1);
-      if (close >= 0) { t.rotation = -parseFloat(m[1]); s = s.slice(m[0].length, close).trim(); continue; }
+      if (close >= 0) { t.rotation = parseFloat(m[1]); s = s.slice(m[0].length, close).trim(); continue; }
     }
     m = /^#skew\(\s*ax:\s*(-?[\d.]+)deg\s*,\s*reflow:\s*false\s*\)\s*\[/.exec(s);
     if (m) {
@@ -360,7 +363,12 @@ function unwrapTransforms(raw) {
 }
 
 function applyTransforms(f, t) {
-  if (t.rotation) f.props.rotation = t.rotation;
+  if (t.rotation) {
+    // The source turns a frame about its top-left corner; the model about its centre.
+    f.props.rotation = t.rotation;
+    const { dx, dy } = cornerShift(f.w, f.h, t.rotation);
+    f.x -= dx; f.y -= dy;
+  }
   if (t.shear) f.props.shear = t.shear;
   if (t.flipH) f.props.flipH = true;
   if (t.flipV) f.props.flipV = true;
@@ -527,7 +535,7 @@ function parseRuns(s, inherited, note, trim = false) {
           i = next; continue;
         }
         default: {
-          note('warn', i, `Inline "#${call.name}" not recognised; its content is kept as plain text`);
+          note('drop', i, `Inline "#${call.name}" not recognised; its content is kept as plain text`);
           flush();
           if (inner != null) runs.push(...parseRuns(inner, inherited, note));
           i = next; continue;
@@ -838,6 +846,7 @@ function parseBlocks(content, data, note) {
       if (call.name === 'block') {
         const a = parseArgList(call.args);
         const br = matchBracket(content, call.end);
+        if (br < 0 && content[call.end] !== '[') { note('drop', i, '"#block" with its content inside the parentheses can\'t be edited on the canvas'); i = call.end; continue; }
         if (br < 0) { note('error', i, 'Unbalanced "[" in block paragraph'); i = call.end; continue; }
         const blk = parseBlockItem(content.slice(call.end + 1, br), data, note);
         blk.paraOverrides = { ...blk.paraOverrides, ...blockOverridesFromArgs(a) };
@@ -848,7 +857,7 @@ function parseBlocks(content, data, note) {
         i = br + 1; continue;
       }
       // Stray run-level construct at paragraph level: keep as a default block.
-      note('warn', i, `"#${call.name}" outside a paragraph wrapper; treated as text`);
+      note('drop', i, `"#${call.name}" outside a paragraph wrapper; treated as text`);
       const br = matchBracket(content, call.end);
       const txt = br >= 0 ? content.slice(i, br + 1) : content.slice(i);
       blocks.push({
@@ -952,7 +961,7 @@ function dispatchInner(s, pos, t, ctx) {
         if (xy.length === 2 && xy.every(v => v != null)) points.push({ x: xy[0], y: xy[1] });
       } else paintArgs.push(arg);
     }
-    if (!points.length) { note('warn', 0, '#polygon with no parseable points'); return null; }
+    if (!points.length) { note('drop', 0, '#polygon with no parseable points'); return null; }
     const minX = Math.min(...points.map(p => p.x)), minY = Math.min(...points.map(p => p.y));
     const w = Math.max(...points.map(p => p.x)) - minX, h = Math.max(...points.map(p => p.y)) - minY;
     const f = baseFrame('polygon', pos.x, pos.y, w, h, layer);
@@ -1007,7 +1016,7 @@ function dispatchInner(s, pos, t, ctx) {
       return xy.length === 2 && xy.every(n => n != null) ? { x: xy[0], y: xy[1] } : null;
     };
     const p1 = pt(a.keys.start), p2 = pt(a.keys.end);
-    if (!p1 || !p2) { note('warn', 0, '#line with unparseable endpoints'); return null; }
+    if (!p1 || !p2) { note('drop', 0, '#line with unparseable endpoints'); return null; }
     const f = baseFrame('line', pos.x, pos.y, Math.max(p1.x, p2.x) - Math.min(p1.x, p2.x), Math.max(p1.y, p2.y) - Math.min(p1.y, p2.y), layer);
     f.line = { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
     const p = parsePaint(a.keys.stroke ?? '');
@@ -1071,7 +1080,7 @@ function dispatchInner(s, pos, t, ctx) {
       if (br >= 0) inner = inner.slice(call.end + 1, br);
     }
     const blocks = parseBlocks(inner, data, note);
-    if (!blocks.length) { note('warn', 0, 'Text frame with no parsable paragraphs'); return null; }
+    if (!blocks.length) { note('drop', 0, 'Text frame with no parsable paragraphs'); return null; }
     const inset = parseInset(boxArgs?.keys.inset);
     const f = baseFrame('text', pos.x, pos.y, boxArgs?.keys.width != null ? asLen(boxArgs.keys.width) : 0, boxArgs?.keys.height != null ? asLen(boxArgs.keys.height) : 0, layer);
     f.text = {
@@ -1086,7 +1095,7 @@ function dispatchInner(s, pos, t, ctx) {
     applyTransforms(f, t);
     return f;
   }
-  note('warn', 0, `Frame construct "${head.trim()}…" not recognised`);
+  note('drop', 0, `Frame construct "${head.trim()}…" not recognised`);
   return null;
 }
 
@@ -1286,7 +1295,7 @@ function parsePageBody(body, page, ctx) {
       continue;
     }
     if (body[i] !== '#') {
-      note('warn', i, 'Stray text inside a page block ignored');
+      note('drop', i, 'Stray text inside a page block ignored');
       const nxt = body.indexOf('#', i + 1);
       i = nxt >= 0 ? nxt : body.length;
       continue;
@@ -1298,6 +1307,7 @@ function parsePageBody(body, page, ctx) {
       const dx = a.keys.dx != null ? asLen(a.keys.dx) ?? 0 : 0;
       const dy = a.keys.dy != null ? asLen(a.keys.dy) ?? 0 : 0;
       const br = matchBracket(body, call.end);
+      if (br < 0 && body[call.end] !== '[') { note('drop', i, '"#place" with its content inside the parentheses can\'t be edited on the canvas'); i = call.end; continue; }
       if (br < 0) { note('error', i, 'Unbalanced "[" after #place'); i = call.end; continue; }
       const t = unwrapTransforms(body.slice(call.end + 1, br));
       const f = dispatchInner(t.inner, { x: dx, y: dy }, t, ctx);
@@ -1315,7 +1325,7 @@ function parsePageBody(body, page, ctx) {
       if (f) push(f, body.slice(i, end));
       i = end; continue;
     }
-    note('warn', i, `"#${call.name}" inside a page block ignored`);
+    note('drop', i, `"#${call.name}" inside a page block ignored`);
     i = call.end;
   }
   mergePaintedTextFrames(page);
@@ -1377,7 +1387,10 @@ export function parseTypstSource(src, opts = {}) {
   const pagesBefore = data.pages || [];
   data.pages = [];
 
+  // `lossy`: something in the source is not in the model, so the canvas would not show what Typst would.
+  let lossy = false;
   const note = (kind, localIdx, message, lineBase = 0) => {
+    if (kind !== 'warn') lossy = true;          // 'error', or 'drop' (a warning about left-out content)
     const item = { line: lineBase + lineOf(source, lineBase ? localIdx : localIdx), message };
     (kind === 'error' ? errors : warnings).push(item);
   };
@@ -1420,7 +1433,7 @@ export function parseTypstSource(src, opts = {}) {
       continue;
     }
     if (c !== '#') {
-      note('warn', i, 'Stray text outside page blocks ignored');
+      note('drop', i, 'Stray text outside page blocks ignored');
       const nxt = source.indexOf('#', i + 1);
       i = nxt >= 0 ? nxt : source.length;
       continue;
@@ -1564,6 +1577,7 @@ export function parseTypstSource(src, opts = {}) {
     if (call.name === 'block') {
       const a = parseArgList(call.args);
       const br = matchBracket(source, call.end);
+      if (br < 0 && source[call.end] !== '[') { note('drop', i, '"#block" with its content inside the parentheses can\'t be edited on the canvas'); i = call.end; continue; }
       if (br < 0) { note('error', i, 'Unbalanced "[" after #block'); i = call.end; continue; }
       const content = source.slice(call.end + 1, br);
       const insetZero = a.keys.inset != null && asLen(a.keys.inset) === 0;
@@ -1606,7 +1620,7 @@ export function parseTypstSource(src, opts = {}) {
         }
         pendingPageMeta = null;
       } else {
-        note('warn', i, 'Block outside a page ignored (expected a #block page container)');
+        note('drop', i, 'Block outside a page ignored (expected a #block page container)');
       }
       i = br + 1; continue;
     }
@@ -1624,7 +1638,7 @@ export function parseTypstSource(src, opts = {}) {
       }
     }
 
-    note('warn', i, `"#${call.name}" at document level ignored`);
+    note('drop', i, `"#${call.name}" at document level ignored`);
     i = call.end;
   }
 
@@ -1674,10 +1688,11 @@ export function parseTypstSource(src, opts = {}) {
     data.spreads = spreads;
   } else {
     // Nothing layout-shaped found (e.g. a flow-mode export): keep existing pages.
+    lossy = true;
     warnings.push({ line: 1, message: 'No page blocks or placed frames found — flow-mode sources are not editable yet; the document was left as-is.' });
     data.stories = storiesBefore;
     data.pages = pagesBefore;
   }
 
-  return { data, errors, warnings };
+  return { data, errors, warnings, lossy };
 }

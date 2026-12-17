@@ -29,6 +29,21 @@ export const FONT_FILES = [
 ];
 
 
+/**
+ * Faces the Typst command line tool builds in. They are fetched only when a document uses them, so they
+ * are marked lazy and left out of the start-up loads. The canvas draws from the same files.
+ */
+const EXTRA_FACES = [
+  ['DejaVuSansMono', 'ttf', 'DejaVu Sans Mono', 400, 'normal'],
+  ['DejaVuSansMono-Bold', 'ttf', 'DejaVu Sans Mono', 700, 'normal'],
+  ['DejaVuSansMono-Oblique', 'ttf', 'DejaVu Sans Mono', 400, 'italic'],
+  ['DejaVuSansMono-BoldOblique', 'ttf', 'DejaVu Sans Mono', 700, 'italic'],
+  ['NewCM10-Regular', 'otf', 'New Computer Modern', 400, 'normal'],
+  ['NewCM10-Italic', 'otf', 'New Computer Modern', 400, 'italic'],
+  ['NewCM10-Bold', 'otf', 'New Computer Modern', 700, 'normal'],
+  ['NewCM10-BoldItalic', 'otf', 'New Computer Modern', 700, 'italic'],
+].map(([file, ext, family, weight, style]) => ({ file, ext, family, weight, style, lazy: true, dir: 'vendor/fonts-extra' }));
+
 /* ------------------------- sfnt / OTF parser ------------------------- */
 
 class Reader {
@@ -116,7 +131,7 @@ export function parseFont(buffer) {
     const tag = r.tag(); const checksum = r.u32(); const offset = r.u32(); const length = r.u32();
     tables[tag] = { offset, length };
   }
-  const out = { unitsPerEm: 1000, ascent: 800, descent: -200, lineGap: 0, capHeight: 700, xHeight: 500, italicAngle: 0, isFixedPitch: false, glyphs: new Map(), kern: new Map(), numGlyphs: 0 };
+  const out = { unitsPerEm: 1000, ascent: 800, descent: -200, lineGap: 0, capHeight: 0, xHeight: 0, italicAngle: 0, isFixedPitch: false, glyphs: new Map(), kern: new Map(), numGlyphs: 0 };
 
   if (tables.head) {
     r.seek(tables.head.offset + 18); out.unitsPerEm = r.u16();
@@ -124,8 +139,10 @@ export function parseFont(buffer) {
   if (tables.hhea) {
     r.seek(tables.hhea.offset);
     out.ascent = r.i16(); out.descent = r.i16(); out.lineGap = r.i16();
-    r.seek(tables.hhea.offset + 34); out.numGlyphs = r.u16();
+    r.seek(tables.hhea.offset + 34); out.numGlyphs = r.u16();    // of hmtx entries, if there is no maxp
   }
+  // Monospaced fonts list only a few widths and repeat the last, so the glyph count is maxp's.
+  if (tables.maxp) { r.seek(tables.maxp.offset + 4); out.numGlyphs = r.u16(); }
   if (tables['OS/2']) {
     const o = tables['OS/2'].offset;
     const len = tables['OS/2'].length;
@@ -142,9 +159,10 @@ export function parseFont(buffer) {
     } else if (osVersion >= 1 && len >= 86) {
       // Version 1 has no explicit x/cap heights; leave undefined for fallback.
     }
-    if (!out.capHeight) out.capHeight = Math.round(out.unitsPerEm * 0.7);
-    if (!out.xHeight) out.xHeight = Math.round(out.unitsPerEm * 0.5);
   }
+  // Older fonts state no cap height; Typst then uses the ascender, so the canvas must too.
+  if (!(out.capHeight > 0)) out.capHeight = out.typoAscender || out.ascent;
+  if (!(out.xHeight > 0)) out.xHeight = Math.round(out.unitsPerEm * 0.5);
   if (tables.post) {
     r.seek(tables.post.offset + 4); out.italicAngle = r.fixed();
     r.seek(tables.post.offset + 12); out.isFixedPitch = r.u32() !== 0;
@@ -545,7 +563,7 @@ class FontRegistry {
   constructor() {
     this.fonts = new Map();     // file stem -> parsed sfnt
     this.blobs = new Map();     // file stem -> Uint8Array (for the WASM compiler)
-    this.faces = [...FONT_FILES]; // {file, ext, family, weight, style, origin}
+    this.faces = [...FONT_FILES, ...EXTRA_FACES]; // {file, ext, family, weight, style, origin}
     this.listeners = new Set();
     this.loadListeners = new Set();
     this.pending = new Map();     // file stem -> in-flight binary request
@@ -643,7 +661,7 @@ class FontRegistry {
     if (!pending) {
       pending = (async () => {
         try {
-          const res = await fetch(`${this.base}/${f.file}.${f.ext || 'otf'}`);
+          const res = await fetch(`${f.dir || this.base}/${f.file}.${f.ext || 'otf'}`);
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const buf = await res.arrayBuffer();
           this.blobs.set(f.file, new Uint8Array(buf));
@@ -665,7 +683,7 @@ class FontRegistry {
   /** Every face the registry knows (what the Typst compiler is given). */
   async load(base = this.base, onProgress) {
     this.base = base;
-    await this.loadFaces(this.faces, onProgress);
+    await this.loadFaces(this.faces.filter(f => !f.lazy), onProgress);
     this.loaded = true;
     return this.fonts.size;
   }
@@ -687,7 +705,7 @@ class FontRegistry {
 
   /** Fetch everything else quietly, a few at a time, so the person working is not held up. */
   async loadRest(parallel = 3) {
-    const queue = this.faces.slice();
+    const queue = this.faces.filter(f => !f.lazy);
     await Promise.all(Array.from({ length: parallel }, async () => {
       for (let f; (f = queue.shift());) await Promise.all([this.loadFace(f), this.loadFaceCSS(f)]);
     }));
@@ -704,7 +722,7 @@ class FontRegistry {
     if (!pending) {
       pending = (async () => {
         try {
-          const ff = new FontFace(f.family, `url(${base}/${f.file}.woff2)`, {
+          const ff = new FontFace(f.family, f.dir ? `url(${f.dir}/${f.file}.${f.ext})` : `url(${base}/${f.file}.woff2)`, {
             weight: String(f.weight ?? 400), style: f.style || 'normal', display: 'block',
           });
           await ff.load();

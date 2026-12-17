@@ -12,6 +12,7 @@
  * the union of their frame regions where possible; otherwise each frame gets
  * its slice of the story with `#par` settings preserved.
  */
+import { cornerShift } from '../core/units.js';
 import { typLen, round, PAPERS } from '../core/units.js';
 import { fnName, sameValue, codeHash } from '../doc/styles.js';
 import { defaultChar } from '../doc/document.js';
@@ -482,13 +483,14 @@ export class TypstExporter {
 
   /** Wrap content in an absolutely-positioned place() with transforms. */
   placed(f, off, inner, { width = null, height = null } = {}) {
-    const x = off.x + f.x, y = off.y + f.y;
-    let content = inner;
     const p = f.props;
+    const turn = p.rotation ? cornerShift(f.w, f.h, p.rotation) : { dx: 0, dy: 0 };
+    const x = off.x + f.x + turn.dx, y = off.y + f.y + turn.dy;
+    let content = inner;
     // Transforms take their content in brackets: a `#`-prefixed call inside
     // parenthesised code-mode arguments is a compile error, and a bare
     // `rotate(...)` in markup mode would render as literal text.
-    if (p.rotation) content = `#rotate(${round(-p.rotation, 3)}deg, reflow: false, origin: top + left)[${content}]`;
+    if (p.rotation) content = `#rotate(${round(p.rotation, 3)}deg, reflow: false, origin: top + left)[${content}]`;
     if (p.shear) content = `#skew(ax: ${round(-p.shear, 3)}deg, reflow: false)[${content}]`;
     if (p.flipH || p.flipV) content = `#scale(x: ${p.flipH ? '-100%' : '100%'}, y: ${p.flipV ? '-100%' : '100%'}, reflow: false)[${content}]`;
     const dx = typLen(x, 'mm'), dy = typLen(y, 'mm');
@@ -707,7 +709,7 @@ export class TypstExporter {
       }
       const boxArgs = [`width: ${typLen(reg.w)}`, `height: ${typLen(reg.h)}`, 'inset: 0pt'];
       if (tf.clipToFrame !== false) boxArgs.push('clip: true');
-      const pseudo = { ...f, x: reg.x - (off.x || 0), y: reg.y - (off.y || 0), props: { ...p, fill: null, stroke: null } };
+      const pseudo = { ...f, x: reg.x, y: reg.y, props: { ...p, fill: null, stroke: null } };
       out.push(this.placed(pseudo, off, `#box(${boxArgs.join(', ')})[\n${indent(inner, 2)}\n]`));
     }
     return out.join('\n');
@@ -935,7 +937,7 @@ export class TypstExporter {
       return text.split(/[\n\u2028]/).map(seg => (seg ? this.run(seg, c, run, base) : '')).join('#linebreak();');
     }
     let t = escMarkup(text);
-    if (c.font === CODE_FONT) t = t.replace(/["']/g, '\\$&');   // code keeps its straight quotes
+    if (c.font === CODE_FONT || c.straightQuotes) t = t.replace(/["']/g, '\\$&');   // code, and text set from a string, keep straight quotes
     // Case transforms are real Typst functions (keeps text searchable).
     if (c.case === 'upper') t = `#upper[${t}]`;
     else if (c.case === 'lower') t = `#lower[${t}]`;

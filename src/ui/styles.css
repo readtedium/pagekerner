@@ -126,6 +126,22 @@ body {
 .ruler-corner { position: absolute; left: 0; top: 0; width: 18px; height: 18px; background: var(--bg-panel); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); z-index: 4; cursor: default; }
 .canvas-wrap.has-rulers #stage { position: absolute; left: 18px; top: 18px; width: calc(100% - 18px); height: calc(100% - 18px); }
 
+/* Compiled view: Typst's own output, over the canvas, for code the editor can't model. */
+.compiled { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #1b1d21; }
+.compiled-bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); font-size: 11px; }
+.compiled-bar span { flex: 1; min-width: 0; white-space: normal; }
+.compiled-bar .btn { flex: none; }
+.compiled-body { flex: 1; min-height: 0; display: flex; }
+.compiled iframe { flex: 1; min-width: 0; border: 0; }
+.knobs { width: 230px; flex: none; overflow-y: auto; padding: 8px 10px; background: var(--bg-panel); border-left: 1px solid var(--border); font-size: 11px; }
+.knobs h4 { margin: 10px 0 4px; font-size: 10px; color: var(--text-faint); }
+.knobs label { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.knobs label span { flex: 1; }
+.knobs label em { width: 22px; font-style: normal; color: var(--text-faint); }
+.knobs input { width: 70px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 2px 4px; font: inherit; }
+/* Tools and panels act on the layout, which is covered. */
+body.compiled-mode .toolrail, body.compiled-mode .panelstack, body.compiled-mode .optionsbar { pointer-events: none; opacity: .4; }
+
 /* Docked Typst source editor (View ▸ / Window ▸ Typst Source Editor). */
 .src-editor {
   position: relative; flex: none; width: 480px; z-index: 6;
@@ -139,7 +155,7 @@ body {
 body.resizing-col { cursor: col-resize; user-select: none; }
 .src-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .src-title { font-size: 12px; font-weight: 600; }
-.src-sub { flex: 1; font-size: 10px; color: var(--text-faint); }
+.src-sub { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; color: var(--text-faint); }
 .src-body { position: relative; flex: 1; min-height: 0; background: var(--bg-input); }
 /* Highlight overlay. One scroll container (.src-scroll) holds both layers:
    the <pre> sizes the stack, the transparent textarea fills it and never

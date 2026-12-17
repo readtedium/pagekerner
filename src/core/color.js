@@ -86,6 +86,7 @@ export function toRgb(color) {
 export function cssColor(color, alpha = 1) {
   const c = toRgb(color);
   if (!c) return 'transparent';
+  alpha *= color.a ?? 1;
   const p = v => clamp(Math.round(v), 0, 255);
   return alpha >= 1 ? `rgb(${p(c.r)},${p(c.g)},${p(c.b)})` : `rgba(${p(c.r)},${p(c.g)},${p(c.b)},${alpha})`;
 }
@@ -101,6 +102,7 @@ export function withTint(color, tint) {
 
 /** Typst color expression. Spots degrade to their alternate + a comment. */
 export function typColor(color) {
+  if (color && color.a < 1) return `${typColor({ ...color, a: 1 })}.transparentize(${round((1 - color.a) * 100, 2)}%)`;
   if (!color || color.space === 'none') return 'none';
   switch (color.space) {
     case 'rgb': {
@@ -108,7 +110,11 @@ export function typColor(color) {
       return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
     }
     case 'cmyk': return `cmyk(${round(color.c, 2)}%, ${round(color.m, 2)}%, ${round(color.y, 2)}%, ${round(color.k, 2)}%)`;
-    case 'gray': return `luma(${round(color.l * 2.55, 2)})`;
+    case 'gray': {
+      // Typst reads a decimal as a fraction of white (so 40.01 is white): whole steps, else a percentage.
+      const step = color.l * 2.55;
+      return Math.abs(step - Math.round(step)) < 0.02 ? `luma(${Math.round(step)})` : `luma(${round(color.l, 2)}%)`;
+    }
     case 'spot': return typColor(withTint(color.alt, color.tint));
     case 'registration': return 'cmyk(100%, 100%, 100%, 100%)';
     default: return 'black';

@@ -82,6 +82,7 @@ for (const t of T.TEMPLATES) {
   // The code editor round trip keeps the document, and re-exporting is a fixed point.
   const back = P.parseTypstSource(src, { preserved: d.toJSON() });
   ok(back.errors.length === 0, `parses cleanly (${back.warnings.length} warnings)`);
+  ok(!back.lossy && !P.parseTypstSource(src).lossy, 'is read as a layout, not as code to be compiled');
   const d2 = new D.Document(JSON.parse(JSON.stringify(back.data)));
   ok(d2.pages.length === d.pages.length && d2.pages.every((pg, i) => pg.frames.length === d.pages[i].frames.length), 'code round trip keeps every page and frame');
   const sz2 = d2.pageSize(d2.pages[0]);

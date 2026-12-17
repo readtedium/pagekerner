@@ -55,6 +55,14 @@ self.onmessage = async (ev) => {
       }
       return;
     }
+    if (type === 'layout') {
+      await ensure({});
+      const paths = Object.keys(payload.assets || {});
+      const r = compiler.layout_json(payload.source, paths, paths.map(p => new Uint8Array(payload.assets[p])));
+      if (r.layout) self.postMessage({ id, ok: true, result: { layout: r.layout, warnings: r.compileWarnings || [] } });
+      else self.postMessage({ id, ok: false, errors: r.compileErrors || [], warnings: r.compileWarnings || [] });
+      return;
+    }
     self.postMessage({ id, ok: false, errors: [{ message: 'unknown message type ' + type }] });
   } catch (e) {
     self.postMessage({ id, ok: false, errors: [{ message: String(e && e.message || e) }] });

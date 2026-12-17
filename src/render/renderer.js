@@ -326,10 +326,16 @@ export class Renderer {
     const p = f.props;
     this.pathFor(f);
     if (p.gradient) {
+      ctx.save();
       ctx.fillStyle = makeGradient(this, ctx, f, p.gradient);
       ctx.globalAlpha = p.opacity ?? 1;
+      // Typst stretches a radial gradient to its shape; squash the circle the same way.
+      if (p.gradient.type === 'radial' && f.w && f.h) {
+        const cx = f.x + f.w / 2, cy = f.y + f.h / 2, m = Math.max(f.w, f.h);
+        ctx.translate(cx, cy); ctx.scale(f.w / m, f.h / m); ctx.translate(-cx, -cy);
+      }
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.restore();
     } else if (p.fill && p.fill.space !== 'none') {
       ctx.fillStyle = this.displayColor(p.fill, (p.fillOpacity ?? 1) * (p.opacity ?? 1));
       ctx.fill();
@@ -505,8 +511,7 @@ export class Renderer {
     const layout = this.layoutFor(f, pl);
     if (!layout) return;
     ctx.save();
-    this.pathFor(f);
-    ctx.clip();
+    if (tf.clipToFrame !== false) { this.pathFor(f); ctx.clip(); }
 
     // Column rules.
     if (tf.columns > 1 && tf.columnRule) {
@@ -601,11 +606,13 @@ export class Renderer {
           if (g.size !== drawSize) ctx.font = fontStr(g.size);
           if (g.smcp) ctx.fontVariantCaps = 'small-caps';
           ctx.fillText(g.draw ?? g.ch, x + g.x + extraPer * i, y);
+          if (c.stroke && c.stroke.space !== 'none') this.strokeGlyphs(c, g.draw ?? g.ch, x + g.x + extraPer * i, y);
           if (g.smcp) ctx.fontVariantCaps = 'normal';
           if (g.size !== drawSize) ctx.font = fontStr(drawSize);
         }
       } else {
         ctx.fillText(renderText(it.text, c), x, y);
+        if (c.stroke && c.stroke.space !== 'none') this.strokeGlyphs(c, renderText(it.text, c), x, y);
       }
 
       const m = Fonts.metrics(c.font, size, c.weight, c.style);
@@ -627,11 +634,6 @@ export class Renderer {
         ctx.lineWidth = Math.max(0.4, size * 0.05);
         ctx.beginPath(); ctx.moveTo(x, y - m.ascent); ctx.lineTo(x + w, y - m.ascent); ctx.stroke();
       }
-      if (c.stroke && c.stroke.space !== 'none') {
-        ctx.strokeStyle = this.displayColor(c.stroke);
-        ctx.lineWidth = c.strokeWeight || 0.3;
-        ctx.strokeText(drawText, x, y);
-      }
       if (c.link) {
         ctx.strokeStyle = 'rgba(76,141,255,0.7)';
         ctx.lineWidth = 0.5;
@@ -639,6 +641,15 @@ export class Renderer {
       }
       ctx.restore();
     }
+  }
+
+  /** The outline of outlined text. Round joins: sharp ones spike on the inner corners of heavy letters. */
+  strokeGlyphs(c, text, x, y) {
+    const ctx = this.ctx;
+    ctx.strokeStyle = this.displayColor(c.stroke);
+    ctx.lineWidth = c.strokeWeight || 0.3;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(text, x, y);
   }
 
   drawTable(f) {

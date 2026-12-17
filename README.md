@@ -106,6 +106,19 @@ PageKerner is an experiment, and these are the places where it falls short of a 
 - macOS and Windows (paths, `⌘` shortcuts), a fresh `npm install`, trackpad scrolling and dragging with the hand tool, and PDF/A and PDF/UA output in third-party validators (the compiler accepts the options; nothing has checked the results).
 - The parity suites need Typst 0.15.x; another version may shift layout numbers. One case in the layout-diff suite (`KNOWN long`) is an accepted divergence: with hyphenation on, our line breaker picks a different, equally valid optimal break than Typst's on that paragraph.
 
+## Code the canvas can't edit
+
+The canvas edits frames, and it reads them from Typst shaped like its own export. Code that builds pages with loops, functions and the like compiles fine but has no frames to drag, so PageKerner shows a **compiled view** instead: Typst's own pages beside the Code pane. Open such a `.typ` or paste it into the Code pane. Save and Export use the code; a layout you had underneath is kept in the saved file, and **Back to layout** returns to it. The pages are shown in the browser's PDF viewer, so far tested only in Chrome.
+
+A compiled view offers two more things:
+
+- **Knobs** lists the numbers the code is built from (constants, function settings and the arguments passed to them). Turning one edits the code and recompiles.
+- **Edit as layout…** turns Typst's finished pages into frames you can drag. Text stays editable, and a regular dot screen becomes a live halftone. This is one-way: loops and functions are not carried over, each line of text becomes its own frame, and clipping is dropped. The original code stays with the document (**File ▸ Show Original Code**, and `original.typ` in the saved zip), and Undo reverses the conversion.
+
+## Generate menu
+
+Objects drawn by formula, with settings in the options bar that redraw them at any time: halftone dots, line screen, sunburst, wave lines, dot or check pattern, toner dust, torn paper, crop and registration marks, and a decorative barcode (it does not scan). With a picture selected, the halftone and line screen take their tones from it. **Misprint** adds an off-register grey ghost behind selected text, and **Cut-out Letters** turns a line of text into a ransom note of separate, editable letters.
+
 ## Starter templates
 
 **File ▸ New from Template…** offers four plain, geometric starting points: an **invoice** (A4), a **zine** (eight A6 pages with facing spreads), a **calendar** (twelve landscape A4 pages, with the year and first weekday chosen in the dialog) and a **flyer** (A4). Each is an ordinary document: shapes, text frames, named styles and a CMYK palette, all in bundled open fonts, and each exports to Typst and compiles without warnings. Creating one replaces the current document, so save first.

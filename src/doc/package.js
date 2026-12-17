@@ -23,6 +23,7 @@ import { parseTypstSource } from '../edit/typst-parse.js';
 export const MAIN_FILE = 'main.typ';
 const MARK = '// ── PageKerner model ──';
 const END = '// pk-model-end';
+const CODE = 'code';     // stands in for the body hash when the body is not the model's own export
 
 const MIME_EXT = [['png', 'png'], ['jpeg', 'jpg'], ['jpg', 'jpg'], ['svg', 'svg'], ['gif', 'gif'], ['webp', 'webp']];
 export const assetExt = (mime = '') => (MIME_EXT.find(([k]) => mime.includes(k)) || [, 'bin'])[1];
@@ -88,14 +89,23 @@ async function modelBlock(data, bodyHash) {
     `// pk-model: v1 hash=${bodyHash}`, ...lines.map(l => '// ' + l), END].join('\n');
 }
 
-/** Build the saved file. `source` is the exported Typst for `data`. Returns the zip as a Uint8Array. */
-export async function packDocument(data, source) {
+/**
+ * Build the saved file. `source` is the exported Typst for `data`. Returns the zip as a Uint8Array.
+ *
+ * With `code`, the source is code the editor cannot model and `data` is the layout behind it. It is
+ * marked so that reopening shows the code again, never the layout in its place. `files` are any other
+ * files the code reads.
+ */
+export async function packDocument(data, source, { code = false, files = new Map() } = {}) {
   const body = source.replace(/\s+$/, '');
-  const text = `${body}\n\n${await modelBlock(data, codeHash(body))}\n`;
+  const text = `${body}\n\n${await modelBlock(data, code ? CODE : codeHash(body))}\n`;
   const entries = [{ name: MAIN_FILE, data: text }];
   for (const a of Object.values(data.assets || {})) {
     if (a.data) entries.push({ name: assetPath(a), data: base64ToBytes(a.data) });
   }
+  // The program a converted layout came from travels with it, readable without the app.
+  if (data.sourceCode) entries.push({ name: 'original.typ', data: data.sourceCode.text });
+  for (const [name, bytes] of files) if (!entries.some(e => e.name === name)) entries.push({ name, data: bytes });
   return zip(entries);
 }
 
@@ -128,33 +138,57 @@ function attachAssets(model, files) {
 
 /**
  * Open the text of a .typ (plus any asset files). Returns { data, how, warnings } where `how` is
- * 'model' (lossless), 'merged' (edited source, model as reference) or 'source' (no model).
+ * 'model' (lossless), 'merged' (edited source, model as reference), 'source' (no model) or 'code'.
  * Throws with a readable message when the source cannot be opened at all.
+ *
+ * `check(source, assets)` is the caller's compiler: it resolves if the source compiles and throws if not.
+ * With it, code the editor cannot turn into frames opens as { how: 'code', source, assets, data }, where
+ * `data` is the last saved model, or null for a file that has none.
  */
-export async function openTypst(text, files = new Map()) {
+export async function openTypst(text, files = new Map(), { check } = {}) {
   const { body, model, hash, damaged } = await splitModel(text);
   const warnings = [];
   if (damaged) warnings.push('The saved model in this file is damaged, so it was opened from the Typst code alone.');
   if (model) {
     attachAssets(model, files);
     if (hash === codeHash(body)) return { data: model, how: 'model', warnings };
+    if (hash === CODE && check) {
+      // Saved from the compiled view. It opens as code even if it no longer compiles.
+      try { return await asCode(body, files, check, model, warnings); }
+      catch (e) { return { how: 'code', source: body, assets: codeAssets(files), data: model, warnings: [e.message] }; }
+    }
     const r = parseTypstSource(body, { preserved: model });
-    if (r.errors.length) {
-      warnings.push(`The code was edited and has errors (line ${r.errors[0].line}: ${r.errors[0].message}); opened the last saved version instead.`);
+    let failure = null;
+    if (r.lossy && check) {
+      try { return await asCode(body, files, check, model, warnings); }
+      catch (e) { failure = e; }
+    }
+    if (failure || r.errors.length) {
+      const why = failure?.message || `line ${r.errors[0].line}: ${r.errors[0].message}`;
+      warnings.push(`The code was edited and has errors (${why}); opened the last saved version instead.`);
       return { data: model, how: 'model', warnings };
     }
     return { data: r.data, how: 'merged', warnings: warnings.concat(r.warnings.map(w => `line ${w.line}: ${w.message}`)) };
   }
   const r = parseTypstSource(body);
-  if (r.errors.length && !r.data.pages.length) throw new Error(`line ${r.errors[0].line}: ${r.errors[0].message}`);
+  if (r.lossy && check) return asCode(body, files, check, null, warnings);
+  if (r.errors.length && !r.data.pages.some(p => p.frames.length)) throw new Error(`line ${r.errors[0].line}: ${r.errors[0].message}`);
   if (/#image\(/.test(body)) warnings.push('This file has no saved model, so its images could not be linked to the document.');
   return { data: r.data, how: 'source', warnings: warnings.concat(r.errors.map(w => `line ${w.line}: ${w.message}`)) };
 }
 
+const codeAssets = (files) => new Map([...files].filter(([n]) => n !== MAIN_FILE && !/\.typ$/i.test(n)));
+
+async function asCode(source, files, check, data, warnings) {
+  const assets = codeAssets(files);
+  await check(source, assets);
+  return { how: 'code', source, assets, data, warnings };
+}
+
 /** Open a saved zip. */
-export async function openPackage(bytes) {
+export async function openPackage(bytes, options) {
   const files = await readZip(bytes);
   const name = files.has(MAIN_FILE) ? MAIN_FILE : [...files.keys()].find(n => !n.includes('/') && /\.typ$/i.test(n));
   if (!name) throw new Error('this zip has no .typ file');
-  return openTypst(new TextDecoder().decode(files.get(name)), files);
+  return openTypst(new TextDecoder().decode(files.get(name)), files, options);
 }

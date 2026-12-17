@@ -19,6 +19,14 @@ Version may not use a **Reserved Font Name**. None of the bundled families decla
 such as Lato, Playfair Display and Source Sans/Serif, were removed), and `gf.py` refuses to vendor any that
 does. The fonts are not sold on their own, which the OFL also requires.
 
+## Fallback fonts — `vendor/fonts-extra/`
+
+DejaVu Sans Mono and New Computer Modern, the faces the Typst command line tool has built in and PageKerner
+does not offer in its menus. They are unmodified copies from the `typst-assets` 0.15.1 crate and are fetched
+only when a document asks for them. DejaVu is under the Bitstream Vera license (DejaVu's changes are public
+domain); New Computer Modern is under the GUST Font License. The crate's notice, with the full texts, is
+[vendor/fonts-extra/NOTICE](vendor/fonts-extra/NOTICE).
+
 ## Colour profiles — `vendor/icc/`
 
 - **`jc2011coated.icc`** — *Japan Color 2011 Coated*, copyright X-Rite, Inc., made available by the Japan

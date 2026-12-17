@@ -11,11 +11,15 @@
 //!   font_families() -> string[]
 //!   compile_pdf(source, paths: string[], data: Uint8Array[], options)
 //!       -> { pdf?: Uint8Array, compileErrors: Diag[], compileWarnings: Diag[] }
+//!   layout_json(source, paths, data) -> { layout?: string, compileErrors, compileWarnings }
+//!       the placed pages: groups, text runs and shapes (see `mod layout`)
 //!   options: { pdfStandard?: string, tagged?: boolean, creationTimestamp?: number /* unix seconds */ }
 //!   Diag: { message: string, hints: string[], line?: number /* 1-based */ }
 
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+
+mod layout;
 
 use ecow::EcoVec;
 use js_sys::{Array, Date, Object, Reflect, Uint8Array};
@@ -138,28 +142,27 @@ impl TypstCompiler {
         names.into_iter().map(|n| JsValue::from_str(&n)).collect()
     }
 
+    /// Compile Typst markup and describe where everything landed, as JSON.
+    pub fn layout_json(&mut self, source: &str, paths: Array, data: Array) -> Result<JsValue, JsValue> {
+        let world = self.world(source, paths, data, &Options::read(&JsValue::UNDEFINED));
+        let result = Object::new();
+        let Warned { output, warnings } = typst::compile::<PagedDocument>(&world);
+        let mut errors: EcoVec<SourceDiagnostic> = EcoVec::new();
+        match output {
+            Ok(document) => {
+                Reflect::set(&result, &"layout".into(), &JsValue::from_str(&layout::to_json(&document)))?;
+            }
+            Err(e) => errors = e,
+        }
+        Reflect::set(&result, &"compileErrors".into(), &diagnostics(&world, &errors, Severity::Error))?;
+        Reflect::set(&result, &"compileWarnings".into(), &diagnostics(&world, &warnings, Severity::Warning))?;
+        Ok(result.into())
+    }
+
     /// Compile Typst markup to a PDF. See the module docs for the options and the result shape.
     pub fn compile_pdf(&mut self, source: &str, paths: Array, data: Array, options: JsValue) -> Result<JsValue, JsValue> {
         let opts = Options::read(&options);
-
-        let mut files = HashMap::new();
-        for (i, path) in paths.iter().enumerate() {
-            if let (Some(path), Ok(bytes)) = (path.as_string(), data.get(i as u32).dyn_into::<Uint8Array>()) {
-                let key = if path.starts_with('/') { path } else { format!("/{path}") };
-                files.insert(key, Bytes::new(bytes.to_vec()));
-            }
-        }
-
-        let main = RootedPath::new(VirtualRoot::Project, VirtualPath::new("/main.typ").expect("valid path")).intern();
-        let world = MemoryWorld {
-            library: &self.library,
-            book: &self.book,
-            fonts: &self.fonts,
-            main,
-            source: Source::new(main, source.to_string()),
-            files,
-            now: opts.now(),
-        };
+        let world = self.world(source, paths, data, &opts);
 
         let result = Object::new();
         let Warned { output, warnings } = typst::compile::<PagedDocument>(&world);
@@ -183,6 +186,29 @@ impl TypstCompiler {
         Reflect::set(&result, &"compileErrors".into(), &diagnostics(&world, &errors, Severity::Error))?;
         Reflect::set(&result, &"compileWarnings".into(), &diagnostics(&world, &warnings, Severity::Warning))?;
         Ok(result.into())
+    }
+}
+
+impl TypstCompiler {
+    /// One compilation's view: the source, its asset files and the registered fonts.
+    fn world(&self, source: &str, paths: Array, data: Array, opts: &Options) -> MemoryWorld<'_> {
+        let mut files = HashMap::new();
+        for (i, path) in paths.iter().enumerate() {
+            if let (Some(path), Ok(bytes)) = (path.as_string(), data.get(i as u32).dyn_into::<Uint8Array>()) {
+                let key = if path.starts_with('/') { path } else { format!("/{path}") };
+                files.insert(key, Bytes::new(bytes.to_vec()));
+            }
+        }
+        let main = RootedPath::new(VirtualRoot::Project, VirtualPath::new("/main.typ").expect("valid path")).intern();
+        MemoryWorld {
+            library: &self.library,
+            book: &self.book,
+            fonts: &self.fonts,
+            main,
+            source: Source::new(main, source.to_string()),
+            files,
+            now: opts.now(),
+        }
     }
 }
 

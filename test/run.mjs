@@ -22,6 +22,7 @@ const suites = [
   ['starter templates', 'templates.mjs'],
   ['static server', 'server.mjs'],
   ['markdown', 'markdown.mjs'],
+  ['generators, knobs and colour', 'generators.mjs'],
 ];
 
 // Syntax-check every module before running the suites.

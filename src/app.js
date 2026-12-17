@@ -9,6 +9,9 @@ import { looksLikeMarkdown, parseMarkdown } from './core/markdown.js';
 import { blocksFromMarkdown } from './doc/markdown-blocks.js';
 import { Interaction, TOOLS } from './tools/interaction.js';
 import { Panels } from './panels/panels.js';
+import { documentFromLayout, layoutFamilies } from './doc/from-layout.js';
+import { GENERATORS, generatorDefaults, regenerate } from './doc/generators.js';
+import { findKnobs, turnKnob } from './edit/knobs.js';
 import { TypstExporter, bytesToBase64 } from './export/typst.js';
 import { parseTypstSource } from './edit/typst-parse.js';
 import { zip } from './export/zip.js';
@@ -223,6 +226,7 @@ export class App {
       ['File', () => this.fileMenu()],
       ['Edit', () => this.editMenu()],
       ['Object', () => this.objectMenu()],
+      ['Generate', () => this.generateMenu()],
       ['Type', () => this.typeMenu()],
       ['Layout', () => this.layoutMenu()],
       ['View', () => this.viewMenu()],
@@ -257,6 +261,7 @@ export class App {
       { sep: true },
       { label: 'Place Image…', shortcut: '⌘D', action: () => this.placeImage() },
       { label: 'Import Typst Source…', action: () => this.importTypst() },
+      { label: 'Show Original Code', disabled: !this.doc.data.sourceCode || !!this.code, action: () => this.showOriginalCode() },
       { sep: true },
       { label: 'Export…', shortcut: '⌘E', action: () => this.exportDialog() },
       { label: 'Quick Export PDF', action: () => this.quickExport('pdf') },
@@ -324,6 +329,17 @@ export class App {
       { sep: true },
       { label: 'Fit Spread', action: () => this.fitSpread() },
       { label: 'Document Setup…', action: () => { this.setSelection([]); this.showPanel('properties'); } },
+    ];
+  }
+
+  /** Things drawn or arranged by formula rather than by hand. */
+  generateMenu() {
+    const text = !!this.selection[0] && this.doc.findFrame(this.selection[0])?.frame.type === 'text';
+    return [
+      ...Object.entries(GENERATORS).map(([type, g]) => ({ label: g.label, action: () => this.insertGenerator(type) })),
+      { sep: true },
+      { label: 'Misprint Selected Text', disabled: !text, action: () => this.misprint() },
+      { label: 'Cut-out Letters from Selected Text', disabled: !text, action: () => this.cutOutLetters() },
     ];
   }
 
@@ -507,6 +523,11 @@ export class App {
         numberField('H', fmt(f.h, u), v => upd(() => setFrameSize(f, f.w, Math.max(1, toPt(v, u)))), { width: '58px' }),
         numberField('∠', f.props.rotation || 0, v => upd(() => f.props.rotation = v), { width: '48px', suffix: '°' }),
       );
+      if (f.gen && GENERATORS[f.gen.type]) {
+        this.optionsDynamic.append(el('div', { class: 'opt-sep' }), ...GENERATORS[f.gen.type].params.map(p =>
+          numberField(p.label, f.gen.params[p.key], v => this.setGenerator(p.key, v), { width: '54px', min: p.min, max: p.max, step: p.step })),
+          el('button', { class: 'btn sm', title: 'Scatter differently', onclick: () => this.setGenerator('seed', (f.gen.seed || 1) + 1) }, 'Reshuffle'));
+      }
       if (f.type === 'polygon') {
         this.optionsDynamic.append(
           el('div', { class: 'opt-sep' }),
@@ -569,7 +590,7 @@ export class App {
     $('.zoom-pill .val').textContent = `${Math.round(this.view.zoom * 100)}%`;
     $('.page-nav input').value = String(layout?.active[0]?.page.number ?? 1);
     $('.page-nav .of').textContent = `/ ${this.doc.pages.length}`;
-    if (this.titleEl) this.titleEl.textContent = this.doc.data.meta.title;
+    if (this.titleEl) this.titleEl.textContent = this.code?.name ?? this.doc.data.meta.title;
   }
 
   updateEngineStatus(state, err) {
@@ -1979,7 +2000,7 @@ export class App {
 
   bindKeys() {
     window.addEventListener('paste', e => {
-      if (e.target.matches?.('input, textarea, select') || this.editingFrameId || document.querySelector('.modal')) return;
+      if (this.code || e.target.matches?.('input, textarea, select') || this.editingFrameId || document.querySelector('.modal')) return;
       e.preventDefault();
       const text = e.clipboardData?.getData('text/plain') || '';
       const ours = text.replace(/\r\n/g, '\n') === this._wroteClip;
@@ -1989,6 +2010,8 @@ export class App {
       if (e.target.matches('input, textarea, select')) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
+      // The compiled view covers the layout; only file commands and the dock apply to it.
+      if (this.code && !(mod && ['s', 'o', 'n', 'e', '/'].includes(k))) return;
       if (e.code === 'Space' && !this.interaction.spaceDown) { this.interaction.spaceDown = true; this.canvas.style.cursor = 'grab'; e.preventDefault(); return; }
       if (mod) {
         if (k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
@@ -2047,21 +2070,48 @@ export class App {
   /** Save = a zip holding main.typ (the document as Typst, with the full model embedded) and assets/. */
   async saveDoc() {
     try {
-      if (this.srcOpen && this.dockMode === 'code') this.flushSource();   // apply a pending code edit first
+      if (this.srcOpen && this.dockMode === 'code') await this.flushSource();   // apply a pending code edit first
+      if (this.code) {
+        // `own`: the layout underneath belongs to this code, so its styles, masters and guides are saved
+        // too. A plain .typ that was opened has none, and must not pick up another document's.
+        const { own, source, assets } = this.code;
+        const bytes = own ? await packDocument(this.doc.toJSON(), source, { code: true, files: assets })
+          : zip([{ name: 'main.typ', data: source }, ...[...assets].map(([name, data]) => ({ name, data }))]);
+        download(this.fileBase() + '.zip', bytes, 'application/zip');
+        toast('Code saved', 'ok');
+        return;
+      }
       await this.fontsReady();
       const { source } = this.buildExport();
       const bytes = await packDocument(this.doc.toJSON(), source);
-      download((this.doc.data.meta.title || 'document').replace(/[^\w.-]+/g, '_') + '.zip', bytes, 'application/zip');
-      toast('Document saved', 'ok');
+      download(this.fileBase() + '.zip', bytes, 'application/zip');
+      if (this.srcDirty) toast('Saved the layout only: the code in the Code pane has errors and is not in the file', 'warn', 8000);
+      else toast('Document saved', 'ok');
     } catch (err) { toast('Could not save: ' + err.message, 'err'); }
   }
   async openDoc() {
     const file = await pickFile('.zip,.typ');
     if (!file) return;
     try {
+      const check = (source, assets) => this.compileCode(source, assets);
+      let compiled = null;
+      const keep = { check: async (source, assets) => { compiled = await check(source, assets); } };
       const opened = /\.typ$/i.test(file.name)
-        ? await openTypst(await file.text())
-        : await openPackage(new Uint8Array(await file.arrayBuffer()));
+        ? await openTypst(await file.text(), new Map(), keep)
+        : await openPackage(new Uint8Array(await file.arrayBuffer()), keep);
+      clearTimeout(this.srcTimer);
+      this.srcDirty = false;
+      if (opened.how === 'code') {
+        this.leaveCode();
+        if (opened.data) this.setDocument(Document.fromJSON(opened.data));
+        this.showCode({ source: opened.source, assets: opened.assets, name: file.name.replace(/\.(typ|zip)$/i, ''), own: !!opened.data, ...compiled });
+        if (!this.srcOpen || this.dockMode !== 'code') this.toggleSrcEditor('code');
+        else this.syncSourceFromDoc();
+        if (compiled) toast('Opened as code', 'ok');
+        else toast('Opened as code, which does not compile: ' + opened.warnings[0], 'warn', 8000);
+        return;
+      }
+      this.leaveCode();
       this.doc = Document.fromJSON(opened.data);
       this.renderer.doc = this.doc;
       this.interaction.app = this;
@@ -2080,6 +2130,7 @@ export class App {
   fontsReady() { return Fonts.ensure(familiesIn(this.doc.data)); }
 
   setDocument(d) {
+    this.leaveCode();
     Fonts.ensure(familiesIn(d.data));
     this.doc = d;
     this.renderer.doc = d;
@@ -2977,6 +3028,8 @@ export class App {
   /* -------------------------------- export -------------------------------- */
 
   buildExport(opts = {}) {
+    // In the compiled view the code is the document.
+    if (this.code) return { source: this.code.source, assets: this.code.assets, fonts: [], warnings: [] };
     const ex = new TypstExporter(this.doc, opts);
     return ex.export();
   }
@@ -2987,6 +3040,10 @@ export class App {
    * (src/export/pdf-blend.js). If the patch can't be applied the plain PDF is still returned, with a note.
    */
   async compilePdf({ mode, cmyk, standard, tagged } = {}) {
+    if (this.code) {
+      const { pdf, warnings } = await Engine.compile(this.code.source, { assets: this.code.assets, pdfStandard: standard, tagged });
+      return { pdf, compileWarnings: warnings, warnings: [], notes: [] };
+    }
     await this.fontsReady();
     const res = TypstExporter.forPdf(this.doc, { mode, cmyk });
     const { pdf, warnings: compileWarnings } = await Engine.compile(res.source, { assets: res.assets, pdfStandard: standard, tagged });
@@ -3012,7 +3069,7 @@ export class App {
   async buildBundle(opts = {}) {
     await this.fontsReady();
     const { source, assets, fonts, warnings } = this.buildExport(opts);
-    const base = (this.doc.data.meta.title || 'document').replace(/[^\w.-]+/g, '_');
+    const base = this.fileBase();
     const entries = [{ name: `${base}.typ`, data: source }];
     for (const [path, bytes] of assets) entries.push({ name: path.replace(/^\//, ''), data: bytes });
     let fontFiles = 0;
@@ -3232,9 +3289,9 @@ export class App {
 
   /** Apply a pending (debounced) source edit immediately, e.g. before leaving the Code tab. */
   flushSource() {
-    if (!this.srcDirty) return;
+    if (!this.srcDirty) return this._applying;
     clearTimeout(this.srcTimer);
-    this.applySource();
+    return this.applySource();
   }
 
   /** Switch the dock between the no-code Design view and the Code view. */
@@ -3257,12 +3314,13 @@ export class App {
 
   /** Refresh the editor textarea from the document (canonical layout mode). */
   syncSourceFromDoc() {
+    if (!this.code) this._applySeq = (this._applySeq || 0) + 1;   // a canvas edit overtakes a pending code edit
     $('.src-ta').value = this.buildExport().source;
     this.srcDirty = false;
     this.renderSrcHighlight();
     $('.src-scroll').scrollTop = 0;
     $('.src-scroll').scrollLeft = 0;
-    this.renderSrcDiag(null);
+    this.renderSrcDiag(this.code ? this.codeDiag(this.code.warnings) : null);
   }
 
   renderSrcDiag(res) {
@@ -3272,21 +3330,28 @@ export class App {
     for (const e of res.errors) box.append(el('div', { class: 'diag err' }, icon('warning', 12), el('div', { class: 'msg' }, `line ${e.line}: ${e.message}`)));
     for (const w of res.warnings) box.append(el('div', { class: 'diag warn' }, icon('info', 12), el('div', { class: 'msg' }, `line ${w.line}: ${w.message}`)));
     if (!res.errors.length && !res.warnings.length)
-      box.append(el('div', { class: 'diag ok' }, icon('check', 12), el('div', { class: 'msg' }, 'Source parsed cleanly — layout updated.')));
+      box.append(el('div', { class: 'diag ok' }, icon('check', 12), el('div', { class: 'msg' }, res.ok || 'Source parsed cleanly — layout updated.')));
   }
 
-  /** Parse the editor textarea and apply it to the document. */
+  /** Parse the editor textarea and apply it to the document, or compile it if the editor can't model it. */
   applySource() {
+    const source = $('.src-ta').value;
+    const seq = this._applySeq = (this._applySeq || 0) + 1;
     let res;
     try {
-      res = parseTypstSource($('.src-ta').value, { preserved: this.doc.data });
+      // An opened plain .typ has no layout of its own to merge into.
+      res = parseTypstSource(source, { preserved: this.code && !this.code.own ? null : this.doc.data });
     } catch (e) {
       // A parser fault must never break the editor; surface it as a diagnostic.
       this.renderSrcDiag({ errors: [{ line: 0, message: 'Parse failed: ' + e.message }], warnings: [] });
       return;
     }
+    if (res.lossy) {
+      if (this.code) this.code.source = source;    // what Save and Export use, even while it has errors
+      return this._applying = this.compileView(source, res, seq);
+    }
+    this.leaveCode();
     this.renderSrcDiag(res);
-    if (res.errors.length) return; // never apply a source that does not parse
     this.doc.transaction('Source edit', () => {
       Object.assign(this.doc.data, res.data);
       this.setSelection([]);
@@ -3295,6 +3360,331 @@ export class App {
     this.srcDirty = false;
     this.relayout();
   }
+
+  /* ------------------------------ compiled view ------------------------------ */
+
+  /** Compile code the layout editor can't model and show what Typst makes of it. */
+  async compileView(source, res, seq) {
+    let out, failure;
+    try { out = await this.compileCode(source, this.code?.assets || this.docAssets()); }
+    catch (e) { failure = e; }
+    if (seq !== this._applySeq) return;           // newer code, or another document, has taken over
+    if (failure) {
+      const errors = (failure.errors || [{ message: failure.message }]).map(x => ({ line: x.line || 0, message: x.message }));
+      // Outside the compiled view, the parser's own complaints are the more useful ones while typing.
+      this.renderSrcDiag(!this.code && res.errors.length ? res : { errors, warnings: [] });
+      return;
+    }
+    this.showCode({ source, assets: this.code?.assets || this.docAssets(), name: this.code?.name, own: this.code?.own ?? true, ...out });
+    this.srcDirty = false;
+    this.renderSrcDiag(this.codeDiag(this.code.warnings));
+  }
+
+  /** Compile a source as it stands. Resolves { pdf, warnings }; throws with the first error as its message. */
+  async compileCode(source, assets) {
+    try {
+      return await Engine.compile(source, { assets });
+    } catch (e) {
+      const x = e.errors?.[0];
+      if (x) e.message = (x.line ? `line ${x.line}: ` : '') + x.message;
+      throw e;
+    }
+  }
+
+  docAssets() { return new TypstExporter(this.doc, {}).export().assets; }
+
+  codeDiag(warnings = []) {
+    return { errors: [], warnings: warnings.map(w => ({ line: w.line || 0, message: w.message })), ok: 'Compiled. The page shows Typst\u2019s own output.' };
+  }
+
+  /** Cover the canvas with the compiled PDF; the code is now the document. */
+  showCode({ source, assets, name, own, pdf, warnings }) {
+    this.exitTextEdit();
+    this.setSelection([]);
+    if (this.code?.url) URL.revokeObjectURL(this.code.url);
+    const url = pdf ? URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' })) : null;   // none: it does not compile
+    this.code = { source, assets, own, name: name || this.doc.data.meta.title, warnings, url };
+    let view = $('.compiled');
+    if (!view) {
+      view = el('div', { class: 'compiled' },
+        el('div', { class: 'compiled-bar' },
+          el('span', {}, 'Compiled view. This code builds its pages in ways the layout editor can\u2019t turn into frames, so edit it in the Code pane. Save and Export use the code.'),
+          el('button', { class: 'btn sm knob-toggle', onclick: () => this.toggleKnobs() }, 'Knobs'),
+          el('button', { class: 'btn sm convert', onclick: () => this.convertDialog() }, 'Edit as layout\u2026'),
+          el('button', { class: 'btn sm back', onclick: () => this.discardCode() }, 'Back to layout')),
+        el('div', { class: 'compiled-body' },
+          el('iframe', { title: 'Compiled pages' }),
+          el('div', { class: 'knobs', style: { display: 'none' } })));
+      $('.canvas-wrap').append(view);
+    }
+    $('iframe', view).src = url ? url + '#view=Fit&navpanes=0' : 'about:blank';
+    document.body.classList.add('compiled-mode');
+    this.renderKnobs();
+    this.titleEl.textContent = this.code.name;
+  }
+
+  leaveCode() {
+    this._applySeq = (this._applySeq || 0) + 1;
+    if (!this.code) return;
+    URL.revokeObjectURL(this.code.url);
+    this.code = null;
+    $('.compiled')?.remove();
+    document.body.classList.remove('compiled-mode');
+    this.titleEl.textContent = this.doc.data.meta.title;
+  }
+
+  toggleKnobs() {
+    this.knobsOpen = !this.knobsOpen;
+    this.renderKnobs();
+  }
+
+  /** The numbers in the code, as controls beside the pages. */
+  renderKnobs() {
+    const panel = $('.knobs');
+    if (!panel || !this.code) return;
+    $('.knob-toggle').classList.toggle('on', !!this.knobsOpen);
+    panel.style.display = this.knobsOpen ? 'block' : 'none';
+    if (!this.knobsOpen || panel.contains(document.activeElement)) return;     // don't rebuild under the pointer
+    const scroll = panel.scrollTop;
+    clear(panel);
+    const knobs = findKnobs(this.code.source);
+    panel.append(el('p', { class: 'opt-label' }, knobs.length ? 'Numbers from your code. Changing one edits the code.' : 'No adjustable numbers found in this code.'));
+    let group = null;
+    knobs.forEach((knob, n) => {
+      if (knob.group !== group) panel.append(el('h4', {}, group = knob.group));
+      const input = el('input', { type: 'number', step: 'any', value: knob.value, 'data-knob': n });
+      input.addEventListener('keydown', e => e.stopPropagation());
+      input.addEventListener('change', () => this.setKnob(n, input.value));
+      panel.append(el('label', {}, el('span', {}, knob.name), input, el('em', {}, knob.unit)));
+    });
+    panel.scrollTop = scroll;
+  }
+
+  setKnob(n, value) {
+    // Looked up again: an earlier change may have moved everything after it.
+    const knob = findKnobs(this.code.source)[n];
+    if (!knob || value === '' || !Number.isFinite(Number(value))) return;
+    const source = turnKnob(this.code.source, knob, Number(value));
+    if (!this.srcOpen || this.dockMode !== 'code') this.toggleSrcEditor('code');
+    $('.src-ta').value = source;
+    this.renderSrcHighlight();
+    this.srcDirty = true;
+    clearTimeout(this.srcTimer);
+    this.applySource();
+  }
+
+  /* --------------------------- code -> layout --------------------------- */
+
+  convertDialog() {
+    const m = modal({
+      title: 'Edit as layout?',
+      content: el('div', {},
+        el('p', {}, 'Each line of text, shape and block becomes a frame you can move and edit. Dot screens stay adjustable as halftones.'),
+        el('p', {}, 'The layout records where things landed, not the code that put them there: loops and formulas no longer control it, and text does not reflow between lines.'),
+        el('p', {}, 'Your code is kept inside the document: File \u25b8 Show Original Code brings it back, and Undo reverses this step.')),
+      footer: [
+        el('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
+        el('button', { class: 'btn primary', onclick: () => { m.close(); this.convertToLayout(); } }, 'Make layout'),
+      ],
+    });
+  }
+
+  async convertToLayout() {
+    await this.flushSource();
+    if (!this.code) return;
+    const { source, assets, name } = this.code;
+    const busy = toast('Making the layout\u2026', 'info', 30000);
+    try {
+      const layout = await Engine.layout(source, { assets });
+      await Fonts.ensure(layoutFamilies(layout));
+      const { doc, report } = documentFromLayout(layout, { title: name, code: source });
+      clearTimeout(this.srcTimer);
+      this.srcDirty = false;
+      // One undoable step on the current document, so the layout underneath the code can be got back.
+      this.leaveCode();
+      this.exitTextEdit();
+      this.doc.transaction('Make layout', () => Object.assign(this.doc.data, doc.data));
+      this.activeLayer = this.doc.layers[0].id;
+      this.setSelection([]);
+      this.view.spreadIndex = 0;
+      this.renderer.invalidate();
+      this.relayout();
+      if (this.srcOpen) this.syncSourceFromDoc();
+      this.fitSpread();
+      const lost = [report.images && `${report.images} image(s)`, report.clips && 'clipping', report.tilings && 'pattern fills', report.skewedText && 'skewed text'].filter(Boolean);
+      busy.remove();
+      if (lost.length) toast(`Layout made. Not carried over: ${lost.join(', ')}.`, 'warn', 8000);
+      else toast(`Layout made: ${report.frames} objects`, 'ok');
+    } catch (err) {
+      busy.remove();
+      toast('Could not make a layout: ' + (err.errors?.[0]?.message || err.message), 'err', 8000);
+    }
+  }
+
+  /** Back to the program a converted layout came from. The layout stays underneath. */
+  async showOriginalCode() {
+    const src = this.doc.data.sourceCode;
+    if (!src) return;
+    try {
+      const assets = this.docAssets();
+      const out = await this.compileCode(src.text, assets);
+      this.showCode({ source: src.text, assets, name: src.name, own: true, ...out });
+      if (!this.srcOpen || this.dockMode !== 'code') this.toggleSrcEditor('code'); else this.syncSourceFromDoc();
+    } catch (err) { toast('Could not compile the original code: ' + err.message, 'err', 8000); }
+  }
+
+  /* ------------------------------ generators ------------------------------ */
+
+  /** Add a formula-drawn object to the current page. A selected picture becomes the halftone's tone. */
+  async insertGenerator(type) {
+    const g = GENERATORS[type];
+    const selected = this.selection[0] && this.doc.findFrame(this.selection[0])?.frame;
+    let map = null, rect = null;
+    if ((type === 'halftone' || type === 'linescreen') && selected?.type === 'image') {
+      map = await this.toneMap(selected);
+      if (map) rect = { x: selected.x + 12, y: selected.y + 12, w: selected.w, h: selected.h };
+    }
+    const page = this.renderer.spreadLayout().active[0]?.page || this.doc.pages[0];
+    const size = this.doc.pageSize(page);
+    rect ||= { x: (size.w - g.size.w) / 2, y: (size.h - g.size.h) / 2, ...g.size };
+    const black = cmyk(0, 0, 0, 100);
+    const f = this.doc.makeFrame('path', rect, {
+      layer: this.activeLayer,
+      gen: { type, seed: 1 + Math.floor(Math.random() * 1000), params: generatorDefaults(type), ...(map ? { map } : {}) },
+      path: { cmds: [], closed: true },
+      props: { fill: type === 'torn' ? NONE : black, stroke: type === 'torn' ? black : null, strokeWeight: 1, name: g.label },
+    });
+    regenerate(f);
+    this.doc.transaction(`Insert ${g.label}`, () => this.doc.addFrame(page.id, f));
+    this.setTool('select');
+    this.setSelection([f.id]);
+  }
+
+  /* ----------------------------- text effects ----------------------------- */
+
+  /** A grey impression behind the text, slightly out of register, as a bad print run leaves it. */
+  misprint() {
+    const ids = [];
+    this.doc.transaction('Misprint', () => {
+      for (const id of this.selection) {
+        const found = this.doc.findFrame(id);
+        if (found?.frame.type !== 'text') continue;
+        const ghost = clone(found.frame);
+        ghost.id = uid('frm');
+        ghost.storyId = uid('story');
+        ghost.x += 2.3; ghost.y += 1.6;
+        ghost.props.name = 'Misprint ghost';
+        const story = clone(this.doc.story(found.frame.storyId));
+        Object.assign(story, { id: ghost.storyId, frameChain: [ghost.id] });
+        for (const b of story.blocks) {
+          b.id = uid('blk');
+          for (const r of b.runs) {
+            const grey = { space: 'gray', l: 72 };
+            r.id = uid('run');
+            r.attrs = { ...r.attrs, fill: grey, ...(this.doc.runChar(b, r).stroke ? { stroke: grey } : {}) };
+          }
+        }
+        this.doc.data.stories[ghost.storyId] = story;
+        found.owner.frames.splice(found.owner.frames.indexOf(found.frame), 0, ghost);
+        ids.push(ghost.id);
+      }
+    });
+    if (!ids.length) toast('Select a text frame first', 'warn');
+    this.renderer.invalidate(); this.requestDraw();
+  }
+
+  /** Replace a line of text with one pasted-up letter per character, each its own editable frames. */
+  async cutOutLetters() {
+    const found = this.selection[0] && this.doc.findFrame(this.selection[0]);
+    if (found?.frame.type !== 'text') { toast('Select a text frame first', 'warn'); return; }
+    const f = found.frame;
+    const letters = [...this.doc.story(f.storyId).blocks.map(b => b.runs.map(r => r.text).join('')).join(' ').trim()].slice(0, 40);
+    if (!letters.length) return;
+    const fonts = ['DejaVu Sans Mono', 'Libertinus Serif', 'New Computer Modern', 'Libertinus Sans'];
+    await Fonts.ensure(fonts);
+    const block = this.doc.story(f.storyId).blocks[0];
+    const size = this.doc.runChar(block, block.runs[0]).size;
+    const tile = Math.max(size * 1.1, 14), gap = tile * 0.08;
+    const black = cmyk(0, 0, 0, 100), white = { space: 'gray', l: 97 };
+    const seed = Math.floor(Math.random() * 1000);
+    const pick = (i, k) => { const v = Math.sin((i + 1) * 12.9898 + (seed + k) * 78.233) * 43758.5453; return v - Math.floor(v); };
+    let group;
+    this.doc.transaction('Cut-out letters', () => {
+      const kids = [];
+      letters.forEach((ch, i) => {
+        if (/\s/.test(ch)) return;
+        const dark = pick(i, 1) > 0.5, x = i * (tile + gap);
+        const back = this.doc.makeFrame('rect', { x, y: 0, w: tile, h: tile * 1.25 }, { layer: f.layer, props: { fill: dark ? black : white, stroke: dark ? null : black, strokeWeight: 1 } });
+        const letter = tile * (0.7 + pick(i, 4) * 0.2);
+        // Centre the capital on the tile; the frame runs on below so the line and its leading always fit.
+        const t = this.doc.makeFrame('text', { x, y: tile * 0.625 - letter * 0.35, w: tile, h: letter * 2 }, { layer: f.layer, props: { fill: NONE, stroke: null, rotation: Math.round((pick(i, 2) - 0.5) * 80) / 10 }, text: { clipToFrame: false } });
+        const b = this.doc.story(t.storyId).blocks[0];
+        b.paraOverrides = { align: 'center', hyphenate: false, firstIndent: 0, spaceBefore: 0, spaceAfter: 0 };
+        b.runs[0].text = ch;
+        b.runs[0].attrs = { font: fonts[Math.floor(pick(i, 3) * fonts.length)], weight: 700, size: letter, fill: dark ? white : black };
+        kids.push(back, t);
+      });
+      group = this.doc.makeFrame('group', { x: f.x, y: f.y, w: letters.length * (tile + gap) - gap, h: tile * 1.25 }, { layer: f.layer, props: { fill: NONE, stroke: null } });
+      group.children = kids;
+      found.owner.frames.splice(found.owner.frames.indexOf(f), 1, group);
+      delete this.doc.data.stories[f.storyId];
+    });
+    this.setSelection([group.id]);
+    this.renderer.invalidate(); this.requestDraw();
+  }
+
+  /** Darkness of a placed image on a grid. */
+  async toneMap(frame) {
+    const asset = this.doc.data.assets?.[frame.assetId || frame.image?.assetId];
+    if (!asset?.data) return null;
+    const img = new Image();
+    img.src = `data:${asset.mime};base64,${asset.data}`;
+    try { await img.decode(); } catch { return null; }
+    const cols = 120, rows = Math.max(1, Math.round(cols * frame.h / frame.w));
+    const canvas = el('canvas', { width: cols, height: rows });
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, cols, rows);
+    ctx.drawImage(img, 0, 0, cols, rows);
+    const px = ctx.getImageData(0, 0, cols, rows).data;
+    const data = [];
+    for (let i = 0; i < px.length; i += 4) data.push(Math.round(255 - (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2])));
+    return { cols, rows, data };
+  }
+
+  setGenerator(key, value) {
+    const id = this.selection[0];
+    this.doc.transaction('Adjust generator', () => {
+      const f = this.doc.findFrame(id)?.frame;
+      if (!f?.gen) return;
+      f.gen = { ...f.gen, params: { ...f.gen.params } };
+      if (key === 'seed') f.gen.seed = value; else f.gen.params[key] = value;
+      regenerate(f);
+    });
+    this.renderer.invalidate();
+    this.requestDraw();
+  }
+
+  /** Drop the code and return to the layout as it was. */
+  discardCode() {
+    const m = modal({
+      title: 'Back to layout?',
+      content: el('p', {}, 'The canvas will show the layout as it was before this code. Changes in the code that you haven\u2019t saved will be lost.'),
+      footer: [
+        el('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
+        el('button', { class: 'btn primary', onclick: () => {
+          m.close();
+          clearTimeout(this.srcTimer);
+          this.srcDirty = false;
+          this.leaveCode();
+          if (this.srcOpen && this.dockMode === 'code') this.syncSourceFromDoc();
+          this.relayout();
+        } }, 'Discard code'),
+      ],
+    });
+  }
+
+  fileBase() { return ((this.code?.name ?? this.doc.data.meta.title) || 'document').replace(/[^\w.-]+/g, '_'); }
 
   exportDialog() {
     let format = 'pdf', mode = 'layout', standard = 'none', tagged = true, bundle = true, cmyk = false;
@@ -3379,11 +3769,11 @@ export class App {
   async doExport({ format, mode, standard, tagged, bundle, cmyk, statusEl }) {
     await this.fontsReady();
     const { source, assets, warnings } = this.buildExport({ mode, cmyk });
-    const base = (this.doc.data.meta.title || 'document').replace(/[^\w.-]+/g, '_');
+    const base = this.fileBase();
     const report = (kind, msg) => statusEl?.append(el('div', { class: 'diag ' + kind }, icon(kind === 'err' ? 'warning' : kind === 'ok' ? 'check' : 'info', 12), el('div', { class: 'msg' }, msg)));
 
     if (format === 'typ' || format === 'both') {
-      if (bundle) {
+      if (bundle && !this.code) {
         const { zip: z, base: b } = await this.buildBundle({ mode, cmyk });
         download(b + '.zip', z, 'application/zip');
         report('ok', `Typst project bundle exported (${b}.zip) — source, images and fonts included.`);
@@ -3419,6 +3809,7 @@ export class App {
   }
 
   async quickExport(kind) {
+    if (kind === 'typ' && this.code) { await this.saveDoc(); return; }
     if (kind === 'typ') {
       const { zip: z, base } = await this.buildBundle();
       download(base + '.zip', z, 'application/zip');
@@ -3429,7 +3820,7 @@ export class App {
     try {
       const { pdf, notes } = await this.compilePdf();
       for (const n of notes) toast(n, 'warn', 6000);
-      download((this.doc.data.meta.title || 'document').replace(/[^\w.-]+/g, '_') + '.pdf', pdf, 'application/pdf');
+      download(this.fileBase() + '.pdf', pdf, 'application/pdf');
       t.remove();
       toast('PDF exported', 'ok');
     } catch (e) {

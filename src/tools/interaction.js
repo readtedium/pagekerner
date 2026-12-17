@@ -2,6 +2,8 @@
  * Tool definitions and pointer interaction state machine.
  * Each tool handles down/move/up in world (point) coordinates.
  */
+import { regenerate } from '../doc/generators.js';
+import { scaleCmd } from '../doc/document.js';
 import { uid } from '../core/events.js';
 import { clamp, snap, rectContains, rectsIntersect, rotatedBounds, deg2rad, rotatePoint, rectCenter } from '../core/units.js';
 import { handlePoints, normRect, unionRect } from '../render/renderer.js';
@@ -208,6 +210,7 @@ export class Interaction {
           .filter(([, v]) => v).map(([id, v]) => [id, structuredClone(v)]));
         this.orig.polyPoints = shapes('points');
         this.orig.linePts = shapes('line');
+        this.orig.paths = shapes('path');
         return;
       }
       const hit = this.hitTest(world);
@@ -399,6 +402,11 @@ export class Interaction {
             // Points scale with the frame.
             const base = this.orig.polyPoints?.[o.id];
             if (base) f.points = base.map(p => ({ x: p.x * sx, y: p.y * sy }));
+          }
+          if (f.gen) regenerate(f);       // generator frames redraw at the new size
+          else if (f.type === 'path' && f.path) {
+            const base = this.orig.paths?.[o.id];
+            if (base) f.path = { ...base, cmds: base.cmds.map(c => scaleCmd(c, sx, sy)) };
           }
           if (f.type === 'line' && f.line) {
             const base = this.orig.linePts?.[o.id];

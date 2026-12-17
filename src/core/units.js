@@ -103,3 +103,11 @@ export const PAPERS = {
 
 export const deg2rad = d => (d * Math.PI) / 180;
 export const rad2deg = r => (r * 180) / Math.PI;
+/**
+ * How far to move a w × h box's top-left corner so that turning it `deg` (clockwise) about that corner,
+ * as the exported Typst does, lands where turning it about its centre does, as the canvas does.
+ */
+export function cornerShift(w, h, deg) {
+  const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+  return { dx: w / 2 - (c * w / 2 - s * h / 2), dy: h / 2 - (s * w / 2 + c * h / 2) };
+}

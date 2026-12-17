@@ -19,6 +19,16 @@ export async function loadFontManifest() {
   }
 }
 
+/**
+ * Faces the Typst command line tool has built in and the editor does not offer in its font menus. The
+ * compiler in the browser has none of its own, so they are fetched the first time a source asks for them.
+ */
+const EXTRA_FONTS = [
+  { when: /dejavu sans mono|\braw\b|`/i, files: ['DejaVuSansMono.ttf', 'DejaVuSansMono-Bold.ttf', 'DejaVuSansMono-Oblique.ttf', 'DejaVuSansMono-BoldOblique.ttf'] },
+  { when: /new computer modern(?! math)/i, files: ['NewCM10-Regular.otf', 'NewCM10-Italic.otf', 'NewCM10-Bold.otf', 'NewCM10-BoldItalic.otf'] },
+  { when: /new computer modern math/i, files: ['NewCMMath-Regular.otf', 'NewCMMath-Book.otf'] },
+];
+
 class TypstEngine {
   constructor() {
     this.worker = null;
@@ -29,6 +39,7 @@ class TypstEngine {
     this.error = null;
     this.onstate = null;
     this._bootPromise = null;
+    this._extra = new Map();   // file name -> promise of it being registered
   }
 
   _setState(s, err = null) {
@@ -79,6 +90,7 @@ class TypstEngine {
   /** Compile Typst source to PDF bytes. assets: Map<path, Uint8Array>. */
   async compile(source, { assets = new Map(), pdfStandard = null, tagged = true, timestamp } = {}) {
     await this.boot();
+    await this._addExtraFonts(source);
     const plain = {};
     const transfer = [];
     for (const [k, v] of assets) {
@@ -87,6 +99,34 @@ class TypstEngine {
     }
     const r = await this._call('compile', { source, assets: plain, pdfStandard, tagged, timestamp }, transfer);
     return { pdf: new Uint8Array(r.pdf), warnings: r.warnings || [] };
+  }
+
+  /** Compile and report where everything landed (see tools/typst-wasm/src/layout.rs). */
+  async layout(source, { assets = new Map() } = {}) {
+    await this.boot();
+    await this._addExtraFonts(source);
+    const plain = {};
+    const transfer = [];
+    for (const [k, v] of assets) {
+      const buf = v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength);
+      plain[k] = buf; transfer.push(buf);
+    }
+    const r = await this._call('layout', { source, assets: plain }, transfer);
+    return { ...JSON.parse(r.layout), warnings: r.warnings };
+  }
+
+  _addExtraFonts(source) {
+    const wanted = EXTRA_FONTS.filter(f => f.when.test(source)).flatMap(f => f.files);
+    return Promise.all(wanted.map(file => {
+      if (!this._extra.has(file)) {
+        this._extra.set(file, (async () => {
+          const res = await fetch(`vendor/fonts-extra/${file}`);
+          if (!res.ok) throw new Error(`could not load the font ${file} (${res.status})`);
+          await this.addFont(new Uint8Array(await res.arrayBuffer()));
+        })().catch(e => { this._extra.delete(file); throw e; }));
+      }
+      return this._extra.get(file);
+    }));
   }
 
   async addFont(bytes) {
