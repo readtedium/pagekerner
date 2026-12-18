@@ -7,11 +7,13 @@
  *   text run        -> a one-line text frame
  *   rect/ellipse    -> the same; anything else curved -> a path
  *   runs of dots    -> one path ("Dots"); dots on a grid -> a live halftone (generators.js)
- *   Typst box/block -> a group
+ *   Typst box/block -> a group; one that clips its content -> a clipping group
+ *   image (SVG or raster) -> an image frame holding the same bytes
  */
 import { Document } from './document.js';
 import { NONE } from '../core/color.js';
 import { regenerate } from './generators.js';
+import { uid } from '../core/events.js';
 
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
@@ -48,7 +50,7 @@ function strokeProps(s, scale, report) {
   const solid = s.paint.c ? colour(s.paint.c) : (report.gradientStrokes++, { space: 'gray', l: 0 });
   return {
     stroke: solid, strokeWeight: r3(s.w * scale), strokeCap: s.cap, strokeJoin: s.join,
-    dash: !s.dash.length ? 'solid' : s.dash[0] <= s.w * 1.5 ? 'dotted' : s.dash.length > 1 && s.dash[1] < s.dash[0] ? 'densely-dashed' : 'dashed',
+    dash: s.dash.length ? s.dash.map(r3) : 'solid',
   };
 }
 
@@ -98,6 +100,7 @@ function shape(item, m, report) {
   const p = parts(m);
   const props = { ...paint(item.fill, report), ...strokeProps(item.stroke, p.scale, report) };
   if (!item.fill) props.fill = NONE;
+  if (item.text) { props.name = 'Outlined text'; report.outlinedText++; }      // gradient or math text, drawn as outlines
 
   if (item.geom === 'line') {
     const [x1, y1] = apply(m, 0, 0), [x2, y2] = apply(m, item.x, item.y);
@@ -134,15 +137,16 @@ function path(cmds, props) {
 
 /** One shaped run of text as a one-line frame whose baseline lands where Typst put it. */
 function text(item, m, report) {
-  if (!item.text.trim()) return null;
+  if (!item.text.replace(/\u00ad$/, '-').trim()) return null;
   const p = parts(m);
   if (!p.clean) report.skewedText++;
   const size = item.size * p.sy, cap = item.cap * p.sy, h_scale = p.sx / p.sy;
   // Room beyond the measured width so rounding never wraps the line; the height holds a line with its
   // leading, which the canvas requires before it will set even one line.
-  const w = item.width * p.sx + size * 0.4 * h_scale + 2, h = cap + size * 0.8;
+  const lead = item.lead || 0;                           // leading spaces are skipped, and the run placed after them
+  const w = (item.width - lead) * p.sx + size * 0.4 * h_scale + 2, h = cap + size * 0.8;
   const rad = p.angle * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
-  const [bx, by] = apply(m, 0, 0);                       // start of the baseline
+  const [bx, by] = apply(m, lead, 0);                    // start of the baseline
   const ox = -w / 2, oy = cap - h / 2;                   // that point, seen from the frame's centre
   const cx = bx - (cos * ox - sin * oy), cy = by - (sin * ox + cos * oy);
 
@@ -153,14 +157,41 @@ function text(item, m, report) {
     fill, hyphenate: false,
   };
   if (/["']/.test(item.text)) attrs.straightQuotes = true;
+  if (item.space && Math.abs(item.space - 1) > 0.01) attrs.wordSpacing = r3(item.space);      // a justified line's stretched spaces
   if (Math.abs(h_scale - 1) > 0.001) attrs.hScale = r3(h_scale * 100);
   if (Math.abs(item.tracking) > 0.005) attrs.tracking = r3(item.tracking * p.sy);
   if (item.stroke?.paint.c) { attrs.stroke = colour(item.stroke.paint.c); attrs.strokeWeight = r3(item.stroke.w * p.sy); }
   return {
-    type: 'text', family: item.family, content: item.text.replace(/\s+$/, ''), attrs,
+    type: 'text', family: item.family, content: (lead ? item.text.replace(/^\s+/, '') : item.text).replace(/\u00ad$/, '-').replace(/\u00ad/g, ''), attrs,
     rect: { x: cx - w / 2, y: cy - h / 2, w, h },
     extra: { props: Math.abs(p.angle) > 0.001 ? { rotation: r3(p.angle) } : {} },
   };
+}
+
+/** An image Typst placed, as an image frame carrying the same bytes. */
+function image(item, m, report) {
+  if (!item.data) { report.images++; return null; }
+  const p = parts(m);
+  const [cx, cy] = apply(m, item.w / 2, item.h / 2);
+  const W = item.w * p.sx, H = item.h * p.sy;
+  const props = Math.abs(p.angle) > 0.001 ? { rotation: r3(p.angle) } : {};
+  return { type: 'image', rect: { x: cx - W / 2, y: cy - H / 2, w: W, h: H }, asset: { fmt: item.fmt, data: item.data }, extra: { props } };
+}
+
+const MIME = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+
+/**
+ * A Typst box or block that clips its content becomes a clipping group whose frame is the clip, so
+ * dragging its edge crops what shows. A clip as big as the page clips nothing and is ignored.
+ */
+function clipNode(item, m, report) {
+  const b = bounds(commands(item.clip, m)), page = report.page;
+  if (!(b.w > 0 && b.h > 0) || (b.w >= page.w * 0.98 && b.h >= page.h * 0.98)) return null;
+  if (!parts(m).clean || Math.abs(parts(m).angle) > 0.001) report.clipsApprox++;
+  const kids = objects(item.items, m, page, report);
+  if (!kids.length) return null;
+  report.clips++;
+  return { type: 'group', clip: true, rect: b, kids, extra: { props: { name: 'Clip' } } };
 }
 
 /* ------------------------------- the tree --------------------------------- */
@@ -169,10 +200,13 @@ function text(item, m, report) {
 function flatten(items, m, report, out = []) {
   for (const item of items) {
     const here = mul(m, item.m);
-    if (item.k === 'g') { if (item.clip) report.clips++; flatten(item.items, here, report, out); }
+    if (item.k === 'g') {
+      const node = item.clip && clipNode(item, here, report);
+      if (node) out.push(node); else flatten(item.items, here, report, out);
+    }
     else if (item.k === 't') { const t = text(item, here, report); if (t) out.push(t); }
     else if (item.k === 's') out.push(shape(item, here, report));
-    else if (item.k === 'i') report.images++;
+    else if (item.k === 'i') { const f = image(item, here, report); if (f) out.push(f); }
   }
   return out;
 }
@@ -219,7 +253,7 @@ function halftone(dots) {
   return {
     rect: { x: cos * mx - sin * my - w / 2, y: sin * mx + cos * my - h / 2, w, h },
     rotation: Math.abs(angle) > 0.001 ? r3(angle) : 0,
-    gen: { type: 'halftone', seed: 1, params: { cols, dot: r3(dot), contrast: 1, grain: 0 }, map: { cols, rows, data } },
+    gen: { type: 'halftone', seed: 1, params: { cols, dot: r3(dot), contrast: 1, grain: 0, ratio: rows / cols }, map: { cols, rows, data } },
   };
 }
 
@@ -261,7 +295,7 @@ function objects(items, m, page, report) {
   for (const item of items) {
     const here = mul(m, item.m);
     if (item.k !== 'g') { flatten([item], m, report, loose); continue; }
-    if (item.clip) report.clips++;
+    if (item.clip) { const node = clipNode(item, here, report); if (node) { loose.push(node); continue; } }
     const leaves = flatten(item.items, here, report);
     if (!leaves.length) continue;
     const b = union(leaves);
@@ -290,23 +324,40 @@ export function layoutFamilies(layout) {
 
 /** Build the document. Returns { doc, report }. */
 export function documentFromLayout(layout, { title = 'Converted', code = '' } = {}) {
-  const report = { images: 0, clips: 0, tilings: 0, gradientStrokes: 0, gradientText: 0, skewedText: 0, halftones: 0, frames: 0 };
+  // The code's own `#set document(title:, author:)` names the result; the file name is only a fallback.
+  const meta = /#set\s+document\(([^)]*)\)/.exec(code)?.[1] || '';
+  const named = (key) => new RegExp(`${key}\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(meta)?.[1]?.replace(/\\(.)/g, '$1');
+  const docTitle = named('title'), docAuthor = named('author');
+  const report = { outlinedText: 0, images: 0, clips: 0, clipsApprox: 0, tilings: 0, gradientStrokes: 0, gradientText: 0, skewedText: 0, halftones: 0, frames: 0 };
   const first = layout.pages[0];
   const data = Document.blankData({ facingPages: false });
-  data.meta.title = title;
+  data.meta.title = docTitle || title;
+  if (docAuthor) data.meta.author = docAuthor;
   Object.assign(data.setup, { width: r3(first.w), height: r3(first.h), orientation: first.w > first.h ? 'landscape' : 'portrait', margin: { top: 0, bottom: 0, inside: 0, outside: 0 }, pageNumbering: 'none' });
   if (first.w > first.h) Object.assign(data.setup, { width: r3(first.h), height: r3(first.w) });
   const doc = new Document(data);
   while (doc.pages.length < layout.pages.length) doc.addPage();
 
+  const assets = new Map();
   const make = (o, ox, oy) => {
     report.frames++;
     const rect = { x: r3(o.rect.x - ox), y: r3(o.rect.y - oy), w: r3(o.rect.w), h: r3(o.rect.h) };
     const extra = { ...o.extra, props: { stroke: null, ...o.extra?.props } };
     if (o.type === 'group') {
-      const g = doc.makeFrame('group', rect, { props: { fill: NONE, stroke: null } });
+      const g = doc.makeFrame('group', rect, { props: { fill: NONE, stroke: null, ...(o.extra?.props?.name ? { name: o.extra.props.name } : {}) } });
+      if (o.clip) g.clip = true;
       g.children = o.kids.map(k => make(k, o.rect.x, o.rect.y));
       return g;
+    }
+    if (o.type === 'image') {
+      const key = o.asset.fmt + o.asset.data;
+      let id = assets.get(key);
+      if (!id) {
+        id = uid('asset');
+        assets.set(key, id);
+        doc.data.assets[id] = { id, name: `image-${assets.size}.${o.asset.fmt}`, mime: MIME[o.asset.fmt] || 'application/octet-stream', data: o.asset.data, w: Math.round(rect.w), h: Math.round(rect.h), ppi: 72 };
+      }
+      return doc.makeFrame('image', rect, { ...extra, assetId: id, image: { fit: 'stretch', alt: '' } });
     }
     if (o.type === 'text') {
       const f = doc.makeFrame('text', rect, { ...extra, props: { ...extra.props, fill: NONE }, text: { clipToFrame: false, firstBaseline: 'capHeight' } });
@@ -328,8 +379,10 @@ export function documentFromLayout(layout, { title = 'Converted', code = '' } = 
       const back = make({ type: 'rect', rect: { x: 0, y: 0, w: page.w, h: page.h }, extra: { props: { ...paint(page.fill, report), name: 'Paper', locked: true } } }, 0, 0);
       doc.addFrame(target.id, back);
     }
+    report.page = page;
     for (const o of objects(page.items, IDENTITY, page, report)) doc.addFrame(target.id, make(o, 0, 0));
   });
+  delete report.page;
   doc.data.sourceCode = { name: title, text: code };
   return { doc, report };
 }

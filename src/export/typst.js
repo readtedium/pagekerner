@@ -23,6 +23,11 @@ import { Fonts } from '../render/fonts.js';
 import { frameRegions, buildItems, composeParagraph, leadingPt, listNumber, SMALLCAPS_SCALE } from '../render/compose.js';
 import { CODE_FONT } from '../doc/markdown-blocks.js';
 
+/** JSON as a token that fits in a `// pk:` comment. */
+function packJson(v) {
+  return btoa(unescape(encodeURIComponent(JSON.stringify(v))));
+}
+
 /** Escape a string for Typst markup mode. */
 export function escMarkup(s) {
   return String(s)
@@ -460,6 +465,10 @@ export class TypstExporter {
     if (code && f.type === 'polygon' && this.nest === 0 && this.opts.mode !== 'flow') {
       code = `// pk: polygon=${round(f.w, 2)},${round(f.h, 2)},${f.sides ?? 5},${f.inset ?? 100}\n${code}`;
     }
+    // What a formula was told, so editing the code leaves the frame adjustable: a halftone's settings,
+    // a text-on-circle's radius, a glitch's bands. The drawn result is in the code; the settings are not.
+    if (code && f.gen) code = `// pk: gen=${packJson({ type: f.gen.type, seed: f.gen.seed, params: f.gen.params, map: f.gen.map })}\n${code}`;
+    if (code && (f.arc || f.glitch)) code = `// pk: effect=${packJson(f.arc ? { arc: f.arc } : { glitch: f.glitch })}\n${code}`;
     // Clean-source marker so a code round trip keeps the blend mode and opacity.
     if (code && special && this.nest === 0) code = `// pk: blend=${bm} opacity=${round(op * 100, 2)}\n${code}`;
     return code;
@@ -509,7 +518,7 @@ export class TypstExporter {
     }
     if (p.stroke && p.stroke.space !== 'none' && p.strokeWeight > 0) {
       const st = [`thickness: ${typLen(p.strokeWeight)}`, `paint: ${this.col(p.stroke)}`];
-      if (p.dash && p.dash !== 'solid') st.push(`dash: "${p.dash}"`);
+      if (p.dash && p.dash !== 'solid') st.push(`dash: ${Array.isArray(p.dash) ? `(${p.dash.map(d => typLen(d)).join(', ')})` : `"${p.dash}"`}`);
       if (p.strokeCap && p.strokeCap !== 'butt') st.push(`cap: "${p.strokeCap}"`);
       if (p.strokeJoin && p.strokeJoin !== 'miter') st.push(`join: "${p.strokeJoin}"`);
       args.push(`stroke: (${st.join(', ')})`);
@@ -571,7 +580,7 @@ export class TypstExporter {
     const p = f.props;
     const l = f.line || { x1: 0, y1: 0, x2: f.w, y2: f.h };
     const st = [`thickness: ${typLen(p.strokeWeight || 1)}`, `paint: ${this.col(p.stroke || { space: 'rgb', r: 0, g: 0, b: 0 })}`];
-    if (p.dash && p.dash !== 'solid') st.push(`dash: "${p.dash}"`);
+    if (p.dash && p.dash !== 'solid') st.push(`dash: ${Array.isArray(p.dash) ? `(${p.dash.map(d => typLen(d)).join(', ')})` : `"${p.dash}"`}`);
     if (p.strokeCap) st.push(`cap: "${p.strokeCap}"`);
     const inner = `#line(start: (${typLen(l.x1)}, ${typLen(l.y1)}), end: (${typLen(l.x2)}, ${typLen(l.y2)}), stroke: (${st.join(', ')}))`;
     return this.placed(f, off, inner);
@@ -628,9 +637,13 @@ export class TypstExporter {
     return this._mathFont;
   }
 
+  /**
+   * A group is a box holding its children (placed relative to it), so the code still says what is grouped
+   * with what; one that clips cuts them off at its edge. `// pk: group` marks it for the code reader.
+   */
   groupFrame(f, page, off) {
-    const kids = (f.children || []).map(c => this.frame(c, page, { x: off.x + f.x, y: off.y + f.y })).filter(Boolean);
-    return kids.join('\n');
+    const inside = (f.children || []).map(c => this.frame(c, page, { x: 0, y: 0 })).filter(Boolean).join('\n');
+    return this.placed(f, off, `#box(width: ${typLen(f.w)}, height: ${typLen(f.h)}${f.clip ? ', clip: true' : ''})[\n// pk: group\n${inside}\n]`);
   }
 
   tableFrame(f, page, off) {
@@ -904,7 +917,12 @@ export class TypstExporter {
   }
 
   trailingLeading(b, p) {
-    const story = Object.values(this.doc.data.stories).find(x => x.blocks.some(y => y.id === b.id));
+    // Which story a block is in: found once per export, not by searching every story for every block.
+    if (!this._storyOfBlock) {
+      this._storyOfBlock = new Map();
+      for (const st of Object.values(this.doc.data.stories)) for (const y of st.blocks) this._storyOfBlock.set(y.id, st);
+    }
+    const story = this._storyOfBlock.get(b.id);
     if (!story || story.blocks.at(-1).id === b.id) return 0;
     const c = this.doc.runChar(b, b.runs?.at(-1) || {});
     if (p.leadingMode === 'pt') return Math.max(0, p.leading - Fonts.metrics(c.font, c.size, c.weight, c.style).capHeight);

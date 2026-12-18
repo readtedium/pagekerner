@@ -239,6 +239,14 @@ function parseGradient(s) {
   return { type: m[1], angle, stops };
 }
 
+/** A named dash pattern, or a list of lengths (dash, gap, dash, gap…) in points. */
+function parseDash(v) {
+  const s = String(v).trim();
+  if (!s.startsWith('(')) return asString(v);
+  const lens = splitTopLevel(s, 1, s.length - 1).map(x => asLen(x));
+  return lens.length && lens.every(x => x != null && x >= 0) ? lens : null;
+}
+
 /** `stroke:` argument — dict form or `thickness + colour`. */
 function parsePaint(v) {
   const s = String(v ?? '').trim();
@@ -249,7 +257,7 @@ function parsePaint(v) {
     return {
       weight: a.keys.thickness != null ? asLen(a.keys.thickness) : null,
       color: a.keys.paint != null ? asColor(a.keys.paint) : null,
-      dash: a.keys.dash != null ? asString(a.keys.dash) : null,
+      dash: a.keys.dash != null ? parseDash(a.keys.dash) : null,
       cap: a.keys.cap != null ? asString(a.keys.cap) : null,
       join: a.keys.join != null ? asString(a.keys.join) : null,
     };
@@ -929,10 +937,31 @@ function paintProps(props, paintArgs) {
   }
 }
 
+function unpackJson(s) {
+  try { return JSON.parse(decodeURIComponent(escape(atob(s)))); } catch (_) { return null; }
+}
+
 /** Dispatch one frame construct (rect/ellipse/polygon/curve/line/image/box/…). */
 function dispatchInner(s, pos, t, ctx) {
   const { data, layer, note } = ctx;
   const head = s.slice(0, 12);
+  // A clipping group: a box that cuts its content off, holding the frames placed inside it.
+  if (head.startsWith('#box(')) {
+    const call = findCall(s, 0);
+    const a = call && parseArgList(call.args);
+    if (a && a.keys.width != null && a.keys.height != null && s[call.end] === '[' && /^\[\s*\/\/ pk: group\b/.test(s.slice(call.end))) {
+      const end = matchBracket(s, call.end);
+      if (end > 0) {
+        const f = baseFrame('group', pos.x, pos.y, asLen(a.keys.width) ?? 0, asLen(a.keys.height) ?? 0, layer);
+        const inside = { frames: [] };
+        parsePageBody(s.slice(call.end + 1, end), inside, ctx);
+        if (a.keys.clip === 'true') f.clip = true;
+        f.children = inside.frames;
+        applyTransforms(f, t);
+        return f;
+      }
+    }
+  }
   if (head.startsWith('#rect(')) {
     const call = findCall(s, 0);
     if (!call) return null;
@@ -1248,6 +1277,9 @@ function parsePageBody(body, page, ctx) {
     if (pk.blendMode) f.props.blendMode = pk.blendMode;
     if (pk.opacity != null) f.props.opacity = pk.opacity;
     if (pk.bg) BG_RECTS.add(f);
+    // A formula's settings: the code holds only what it drew.
+    if (pk.gen && f.type === 'path') { const g = unpackJson(pk.gen); if (g?.type) f.gen = g; }
+    if (pk.effect && f.type === 'group') { const e = unpackJson(pk.effect); if (e?.arc) f.arc = e.arc; if (e?.glitch) f.glitch = e.glitch; }
     if (pk.polygon && f.type === 'polygon') {
       const [w, h, sides, inset] = pk.polygon;
       f.sides = sides; f.inset = inset;
@@ -1288,6 +1320,10 @@ function parsePageBody(body, page, ctx) {
         if (ovr) pending.override = ovr;
         if (h) pending.hash = h;
         if (/\bbg\b/.test(m[1])) pending.bg = true;
+        const gen = /\bgen=([A-Za-z0-9+/=]+)/.exec(m[1])?.[1];
+        const effect = /\beffect=([A-Za-z0-9+/=]+)/.exec(m[1])?.[1];
+        if (gen) pending.gen = gen;
+        if (effect) pending.effect = effect;
         const poly = /\bpolygon=([\d.]+),([\d.]+),(\d+),([\d.]+)/.exec(m[1]);
         if (poly) pending.polygon = poly.slice(1).map(Number);
       }

@@ -113,11 +113,15 @@ The canvas edits frames, and it reads them from Typst shaped like its own export
 A compiled view offers two more things:
 
 - **Knobs** lists the numbers the code is built from (constants, function settings and the arguments passed to them). Turning one edits the code and recompiles.
-- **Edit as layout…** turns Typst's finished pages into frames you can drag. Text stays editable, and a regular dot screen becomes a live halftone. This is one-way: loops and functions are not carried over, each line of text becomes its own frame, and clipping is dropped. The original code stays with the document (**File ▸ Show Original Code**, and `original.typ` in the saved zip), and Undo reverses the conversion.
+- **Edit as layout…** turns Typst's finished pages into frames you can drag. Text stays editable, a regular dot screen becomes a live halftone, a box that clips becomes a **clipping group** (drag its edge to crop), and images, including inline SVG, come across as image frames. Justified lines keep their stretched spacing. Math, gradient-filled text and glyph substitutions (small caps, superscripts) become vector outlines so they look exactly right, but are no longer editable as text. This is one-way: loops and functions are not carried over, each line of text becomes its own frame (no reflow), and gradient strokes, pattern fills, links and footnotes are not carried over. Converting a stress set of eight documents, the PDF matches the original to within 0.01–1% of pixels. The original code stays with the document (**File ▸ Show Original Code**, and `original.typ` in the saved zip), and Undo reverses the conversion.
 
 ## Generate menu
 
 Objects drawn by formula, with settings in the options bar that redraw them at any time: halftone dots, line screen, sunburst, wave lines, dot or check pattern, toner dust, torn paper, crop and registration marks, and a decorative barcode (it does not scan). With a picture selected, the halftone and line screen take their tones from it. **Misprint** adds an off-register grey ghost behind selected text, and **Cut-out Letters** turns a line of text into a ransom note of separate, editable letters.
+
+Also on the menu: **Moiré Lines** (two nearly matching line screens in a clipping box), **Text on a Circle** (real letters, one frame each, with radius, centre, spacing and size you can change afterwards) and **Glitch Slices from Selection** (the selected objects cut into clipped bands, each shifted sideways by a seeded amount). **Object ▸ Clip Content to Group** makes any group crop its contents at its edge.
+
+These effects keep their settings in a `// pk:` comment beside the code they drew, so editing the Code pane leaves them adjustable. Groups are written as a `#box`, so they survive code edits too.
 
 ## Starter templates
 

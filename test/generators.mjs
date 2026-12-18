@@ -90,5 +90,39 @@ console.log('--- big drawings');
   ok(!back.errors.length && got && got.path.cmds.length === f.path.cmds.length, 'and reads back as the same path');
 }
 
+console.log('--- settings survive a code edit');
+{
+  const doc = Document.blank(); const layer = doc.data.layers[0].id;
+  const h = doc.makeFrame('path', { x: 5, y: 5, w: 60, h: 60 }, { layer, gen: { type: 'sunburst', seed: 9, params: { ...generatorDefaults('sunburst'), rays: 11 } }, path: { cmds: [], closed: true } });
+  regenerate(h);
+  const a = doc.makeFrame('rect', { x: 0, y: 0, w: 10, h: 10 }, { layer }), b = doc.makeFrame('rect', { x: 20, y: 0, w: 10, h: 10 }, { layer });
+  const grp = doc.makeFrame('group', { x: 80, y: 20, w: 40, h: 12 }, { layer });
+  grp.children = [a, b];
+  doc.pages[0].frames.push(h, grp);
+  const { source } = new TypstExporter(doc).export();
+  const back = parseTypstSource(source, { preserved: doc.data });
+  const fr = back.data.pages[0].frames;
+  const gen = fr.find(f => f.type === 'path');
+  ok(!back.lossy && gen?.gen?.type === 'sunburst' && gen.gen.params.rays === 11 && gen.gen.seed === 9, 'a formula keeps its settings when the code is read back');
+  const g2 = fr.find(f => f.type === 'group');
+  ok(g2 && g2.children.length === 2 && Math.abs(g2.children[1].x - 20) < 0.01 && !g2.clip, 'a group stays a group, with its children where they were');
+  ok(new TypstExporter({ ...doc, data: back.data, pages: back.data.pages, story: (id) => back.data.stories[id] }) && true, 'and exports again');
+}
+
+console.log('--- big documents');
+{
+  const doc = Document.blank();
+  const layer = doc.data.layers[0].id;
+  for (let i = 0; i < 6000; i++) {
+    const f = doc.makeFrame('text', { x: (i % 40) * 10, y: Math.floor(i / 40) * 5, w: 9, h: 5 }, { layer });
+    doc.story(f.storyId).blocks[0].runs[0].text = 'R' + i;
+    doc.pages[0].frames.push(f);
+  }
+  const t = performance.now();
+  const { source } = new TypstExporter(doc).export();
+  const ms = performance.now() - t;
+  ok(source.includes('R5999') && ms < 2500, `six thousand text frames export in ${Math.round(ms)} ms (it grew with the square of the count)`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

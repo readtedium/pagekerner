@@ -393,6 +393,7 @@ export class Renderer {
       case 'table': this.drawTable(f); break;
       case 'math': this.drawMathPlaceholder(f); break;
       case 'group':
+        if (f.clip) { ctx.beginPath(); ctx.rect(f.x, f.y, f.w, f.h); ctx.clip(); }
         for (const c of f.children || []) {
           ctx.save(); ctx.translate(f.x, f.y); this.drawFrame(c, pl, state); ctx.restore();
         }
@@ -1047,6 +1048,7 @@ function roundRect(ctx, x, y, w, h, r) {
 
 function dashPattern(dash, weight) {
   const w = weight || 1;
+  if (Array.isArray(dash)) return dash.length % 2 ? [...dash, ...dash] : dash.slice();
   switch (dash) {
     case 'dashed': return [3 * w, 3 * w];
     case 'dotted': return [w, 2 * w];

@@ -47,7 +47,7 @@ export const GENERATORS = {
     ],
     build(w, h, p, seed, map) {
       const cmds = [];
-      const cols = Math.round(p.cols), rows = Math.max(1, Math.round(cols * h / w));
+      const cols = Math.round(p.cols), rows = Math.max(1, Math.round(cols * (p.ratio || h / w)));     // `ratio`: rows per column, when not square
       const cw = w / cols, ch = h / rows;
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {

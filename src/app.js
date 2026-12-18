@@ -11,6 +11,7 @@ import { Interaction, TOOLS } from './tools/interaction.js';
 import { Panels } from './panels/panels.js';
 import { documentFromLayout, layoutFamilies } from './doc/from-layout.js';
 import { GENERATORS, generatorDefaults, regenerate } from './doc/generators.js';
+import { ARC_PARAMS, GLITCH_PARAMS, makeArcText, regenerateArc, makeGlitch, regenerateGlitch } from './doc/effects.js';
 import { findKnobs, turnKnob } from './edit/knobs.js';
 import { TypstExporter, bytesToBase64 } from './export/typst.js';
 import { parseTypstSource } from './edit/typst-parse.js';
@@ -33,6 +34,8 @@ import { cmyk, cssColor, NONE, toRgb, rgbToHex } from './core/color.js';
 import * as cms from './core/colorcms.js';
 import { allBlocks, stripRunOverrides, dropRedundantOverrides } from './doc/styles.js';
 import { DesignPane } from './ui/design-pane.js';
+
+const r2 = (v) => Math.round(v * 100) / 100;
 
 const LOREM = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.';
 
@@ -338,6 +341,10 @@ export class App {
     return [
       ...Object.entries(GENERATORS).map(([type, g]) => ({ label: g.label, action: () => this.insertGenerator(type) })),
       { sep: true },
+      { label: 'Moiré Lines', action: () => this.insertMoire() },
+      { sep: true },
+      { label: 'Text on a Circle', action: () => this.insertArcText() },
+      { label: 'Glitch Slices from Selection', disabled: !this.selection.length, action: () => this.insertGlitch() },
       { label: 'Misprint Selected Text', disabled: !text, action: () => this.misprint() },
       { label: 'Cut-out Letters from Selected Text', disabled: !text, action: () => this.cutOutLetters() },
     ];
@@ -348,6 +355,7 @@ export class App {
     return [
       { label: 'Group', shortcut: '⌘G', disabled: this.selection.length < 2, action: () => this.group() },
       { label: 'Ungroup', shortcut: '⇧⌘G', disabled: !has, action: () => this.ungroup() },
+      { label: this.selectedGroups().every(g => g.clip) && this.selectedGroups().length ? 'Release Clipping' : 'Clip Content to Group', disabled: !this.selectedGroups().length, action: () => this.toggleClip() },
       { sep: true },
       { label: 'Bring to Front', shortcut: '⇧⌘]', disabled: !has, action: () => this.reorder('front') },
       { label: 'Bring Forward', shortcut: '⌘]', disabled: !has, action: () => this.reorder('forward') },
@@ -527,6 +535,15 @@ export class App {
         this.optionsDynamic.append(el('div', { class: 'opt-sep' }), ...GENERATORS[f.gen.type].params.map(p =>
           numberField(p.label, f.gen.params[p.key], v => this.setGenerator(p.key, v), { width: '54px', min: p.min, max: p.max, step: p.step })),
           el('button', { class: 'btn sm', title: 'Scatter differently', onclick: () => this.setGenerator('seed', (f.gen.seed || 1) + 1) }, 'Reshuffle'));
+      }
+      if (f.arc) {
+        this.optionsDynamic.append(el('div', { class: 'opt-sep' }), ...ARC_PARAMS.map(p =>
+          numberField(p.label, f.arc[p.key], v => this.setEffect('arc', p.key, v), { width: '54px', min: p.min, max: p.max, step: p.step, suffix: p.suffix })));
+      }
+      if (f.glitch) {
+        this.optionsDynamic.append(el('div', { class: 'opt-sep' }), ...GLITCH_PARAMS.map(p =>
+          numberField(p.label, f.glitch[p.key], v => this.setEffect('glitch', p.key, v), { width: '54px', min: p.min, max: p.max, step: p.step })),
+          el('button', { class: 'btn sm', title: 'Cut differently', onclick: () => this.setEffect('glitch', 'seed', (f.glitch.seed || 1) + 1) }, 'Reshuffle'));
       }
       if (f.type === 'polygon') {
         this.optionsDynamic.append(
@@ -1668,6 +1685,19 @@ export class App {
       gid = g.id;
     });
     this.setSelection([gid]);
+  }
+
+  selectedGroups() {
+    return this.selection.map(id => this.doc.findFrame(id)?.frame).filter(f => f?.type === 'group');
+  }
+
+  /** Cut a group's children off at the group's edge (the group's frame becomes the mask), or stop doing so. */
+  toggleClip() {
+    const groups = this.selectedGroups();
+    if (!groups.length) return;
+    const on = !groups.every(g => g.clip);
+    this.doc.transaction(on ? 'Clip content' : 'Release clipping', () => { for (const g of groups) g.clip = on; });
+    this.renderer.invalidate(); this.requestDraw();
   }
 
   ungroup() {
@@ -3529,7 +3559,7 @@ export class App {
       this.relayout();
       if (this.srcOpen) this.syncSourceFromDoc();
       this.fitSpread();
-      const lost = [report.images && `${report.images} image(s)`, report.clips && 'clipping', report.tilings && 'pattern fills', report.skewedText && 'skewed text'].filter(Boolean);
+      const lost = [report.images && `${report.images} image(s)`, report.clipsApprox && 'non-rectangular clips (kept as boxes)', report.tilings && 'pattern fills', report.outlinedText && 'math and gradient text became outlines (no longer editable as text)', report.gradientStrokes && 'gradient strokes', report.skewedText && 'skewed text'].filter(Boolean);
       busy.remove();
       if (lost.length) toast(`Layout made. Not carried over: ${lost.join(', ')}.`, 'warn', 8000);
       else toast(`Layout made: ${report.frames} objects`, 'ok');
@@ -3579,6 +3609,83 @@ export class App {
   }
 
   /* ----------------------------- text effects ----------------------------- */
+
+  /** Set a text-on-circle or glitch setting on the selected group and rebuild it. */
+  setEffect(kind, key, value) {
+    const f = this.doc.findFrame(this.selection[0])?.frame;
+    if (!f?.[kind]) return;
+    const spec = (kind === 'arc' ? ARC_PARAMS : GLITCH_PARAMS).find(p => p.key === key);
+    const v = Number(value);
+    this.doc.transaction(kind === 'arc' ? 'Adjust text on circle' : 'Adjust glitch', () => {
+      f[kind] = { ...f[kind], [key]: spec ? Math.min(spec.max, Math.max(spec.min, Number.isFinite(v) ? v : spec.value)) : v };
+      if (kind === 'arc') regenerateArc(this.doc, f); else regenerateGlitch(this.doc, f);
+    });
+    this.renderer.invalidate(); this.requestDraw(); this.panels.refreshAll();
+  }
+
+  /** Set the selected text, or a sample line, round a circle. */
+  async insertArcText() {
+    const sel = this.selection[0] && this.doc.findFrame(this.selection[0]);
+    const src = sel?.frame.type === 'text' ? sel.frame : null;
+    let text = 'PRINT THE IMPOSSIBLE · COPY IT · PASS IT ON · ', char = { font: 'DejaVu Sans Mono', size: 9, weight: 700, style: 'normal', fill: cmyk(0, 0, 0, 100) };
+    if (src) {
+      const block = this.doc.story(src.storyId).blocks[0];
+      text = this.doc.story(src.storyId).blocks.map(b => b.runs.map(r => r.text).join('')).join(' ').trim() || text;
+      const c = this.doc.runChar(block, block.runs[0]);
+      char = { font: c.font, size: c.size, weight: c.weight, style: c.style, fill: c.fill };
+    }
+    await Fonts.ensure([char.font]);
+    const page = this.renderer.spreadLayout().active[0]?.page || this.doc.pages[0];
+    const size = this.doc.pageSize(page);
+    let g;
+    this.doc.transaction('Text on a circle', () => {
+      g = makeArcText(this.doc, { text, ...char, layer: this.activeLayer });
+      g.x = r2(src ? src.x : (size.w - g.w) / 2); g.y = r2(src ? src.y : (size.h - g.h) / 2);
+      if (src) this.doc.removeFrame(src.id);
+      this.doc.addFrame(page.id, g);
+    });
+    this.setSelection([g.id]);
+    this.renderer.invalidate(); this.requestDraw();
+  }
+
+  /** Cut the selected objects into bands and shift each band sideways. */
+  insertGlitch() {
+    const found = this.selection.map(id => this.doc.findFrame(id)).filter(Boolean);
+    if (!found.length) return;
+    const owner = found[0].owner;
+    let g;
+    this.doc.transaction('Glitch slices', () => {
+      g = makeGlitch(this.doc, found.map(x => x.frame), this.activeLayer);
+      const at = owner.frames.indexOf(found[0].frame);
+      for (const { frame } of found) this.doc.removeFrame(frame.id);
+      owner.frames.splice(Math.max(0, at), 0, g);
+    });
+    this.setSelection([g.id]);
+    this.renderer.invalidate(); this.requestDraw();
+  }
+
+  /** Two nearly matching line screens, a few degrees apart, cut off at a clipping box. */
+  insertMoire() {
+    const page = this.renderer.spreadLayout().active[0]?.page || this.doc.pages[0];
+    const size = this.doc.pageSize(page);
+    const w = 240, h = 90, black = cmyk(0, 0, 0, 100);
+    let g;
+    this.doc.transaction('Moiré lines', () => {
+      g = this.doc.makeFrame('group', { x: (size.w - w) / 2, y: (size.h - h) / 2, w, h }, { layer: this.activeLayer, props: { fill: NONE, stroke: null, name: 'Moiré' } });
+      g.clip = true;
+      g.children = [[70, 0], [73, 6]].map(([lines, turn], i) => {
+        const f = this.doc.makeFrame('path', { x: -30, y: -60, w: w + 60, h: h + 120 }, {
+          layer: this.activeLayer, path: { cmds: [], closed: true },
+          gen: { type: 'waves', seed: 1, params: { lines, waves: 1, height: 0, weight: 0.9, drift: 0 } },
+          props: { fill: black, stroke: null, rotation: turn, name: `Screen ${'AB'[i]}` },
+        });
+        return regenerate(f);
+      });
+      this.doc.addFrame(page.id, g);
+    });
+    this.setSelection([g.id]);
+    this.renderer.invalidate(); this.requestDraw();
+  }
 
   /** A grey impression behind the text, slightly out of register, as a bad print run leaves it. */
   misprint() {

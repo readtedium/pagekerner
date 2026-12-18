@@ -192,7 +192,7 @@ export class Panels {
       ),
       el('div', { class: 'row grid2' },
         numberField('Weight', p.strokeWeight ?? 1, v => apply('Stroke weight', () => p.strokeWeight = Math.max(0, v)), { step: 0.25 }),
-        selectField('Dash', p.dash || 'solid', ['solid', 'dashed', 'dotted', 'dash-dot', 'long-dash'], v => apply('Dash', () => p.dash = v)),
+        selectField('Dash', Array.isArray(p.dash) ? 'custom' : p.dash || 'solid', Array.isArray(p.dash) ? ['custom', 'solid', 'dashed', 'dotted', 'dash-dot', 'long-dash'] : ['solid', 'dashed', 'dotted', 'dash-dot', 'long-dash'], v => { if (v !== 'custom') apply('Dash', () => p.dash = v); }),
       ),
       el('div', { class: 'row grid2' },
         selectField('Cap', p.strokeCap || 'butt', ['butt', 'round', 'square'], v => apply('Cap', () => p.strokeCap = v)),

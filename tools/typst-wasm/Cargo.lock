@@ -1319,6 +1319,7 @@ dependencies = [
  "ecow",
  "js-sys",
  "serde",
+ "ttf-parser",
  "typst",
  "typst-layout",
  "typst-pdf",

@@ -26,7 +26,7 @@ export async function loadFontManifest() {
 const EXTRA_FONTS = [
   { when: /dejavu sans mono|\braw\b|`/i, files: ['DejaVuSansMono.ttf', 'DejaVuSansMono-Bold.ttf', 'DejaVuSansMono-Oblique.ttf', 'DejaVuSansMono-BoldOblique.ttf'] },
   { when: /new computer modern(?! math)/i, files: ['NewCM10-Regular.otf', 'NewCM10-Italic.otf', 'NewCM10-Bold.otf', 'NewCM10-BoldItalic.otf'] },
-  { when: /new computer modern math/i, files: ['NewCMMath-Regular.otf', 'NewCMMath-Book.otf'] },
+  { when: /new computer modern math|\$|\bmath\b|\bequation\b/i, files: ['NewCMMath-Regular.otf', 'NewCMMath-Book.otf'] },
 ];
 
 class TypstEngine {
