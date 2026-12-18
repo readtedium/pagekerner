@@ -3136,7 +3136,7 @@ export class App {
         if (this.dockMode === 'code') {
           clearTimeout(this.srcTimer);
           this.srcDirty = false;
-          this.syncSourceFromDoc();
+          this.scheduleSourceSync();
         } else this.design?.refresh();
       }
     });
@@ -3149,6 +3149,7 @@ export class App {
     const hl = $('.src-hl');
     ta.addEventListener('input', () => {
       this.srcDirty = true;
+      clearTimeout(this._syncTimer);
       this.renderSrcHighlight();
       clearTimeout(this.srcTimer);
       this.srcTimer = setTimeout(() => this.applySource(), 400);
@@ -3258,7 +3259,9 @@ export class App {
   renderSrcHighlight() {
     const hl = $('.src-hl');
     clear(hl);
-    hl.append(highlightTypst($('.src-ta').value));
+    const src = $('.src-ta').value;
+    // Colouring a megabyte makes a span for every number; past this size the text is left plain.
+    hl.append(src.length > 400000 ? document.createTextNode(src) : highlightTypst(src));
     hl.append(document.createTextNode('\n'));
   }
 
@@ -3312,10 +3315,25 @@ export class App {
     if (mode === 'code') this.syncSourceFromDoc(); else this.design.render();
   }
 
+  /**
+   * Refresh the editor after a canvas edit. A small source follows at once. A large one (a halftone alone
+   * is over a megabyte) takes the better part of a second to write out and lay out, so it waits for the
+   * edits to pause, and the canvas stays responsive meanwhile.
+   */
+  scheduleSourceSync() {
+    clearTimeout(this._syncTimer);
+    const wait = this._srcLen > 60000 ? Math.min(1500, 200 + this._srcLen / 1500) : 0;
+    if (!wait) return this.syncSourceFromDoc();
+    this._syncTimer = setTimeout(() => { if (this.srcOpen && this.dockMode === 'code' && !this.srcDirty) this.syncSourceFromDoc(); }, wait);
+  }
+
   /** Refresh the editor textarea from the document (canonical layout mode). */
   syncSourceFromDoc() {
+    clearTimeout(this._syncTimer);
     if (!this.code) this._applySeq = (this._applySeq || 0) + 1;   // a canvas edit overtakes a pending code edit
-    $('.src-ta').value = this.buildExport().source;
+    const source = this.buildExport().source;
+    this._srcLen = source.length;
+    $('.src-ta').value = source;
     this.srcDirty = false;
     this.renderSrcHighlight();
     $('.src-scroll').scrollTop = 0;

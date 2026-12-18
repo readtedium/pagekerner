@@ -7,6 +7,9 @@ import { setFrameSize } from '../src/doc/document.js';
 import { typColor, luma, cssColor } from '../src/core/color.js';
 import { cornerShift } from '../src/core/units.js';
 import { parseFont } from '../src/render/fonts.js';
+import { Document } from '../src/doc/document.js';
+import { TypstExporter } from '../src/export/typst.js';
+import { parseTypstSource } from '../src/edit/typst-parse.js';
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  PASS ' + m); } else { fail++; console.log('  FAIL ' + m); } };
@@ -50,6 +53,41 @@ ok(typColor({ ...luma(0), a: 0.05 }) === 'luma(0).transparentize(95%)' && cssCol
   const mono = read('fonts-extra/DejaVuSansMono.ttf');
   ok(mono.glyphs.get(83).adv === mono.glyphs.get(77).adv && mono.glyphs.get(83).adv !== mono.unitsPerEm / 2, 'every letter of a monospaced TrueType font has its real width');
   ok(mono.capHeight > mono.unitsPerEm * 0.7, 'a font with no stated cap height gets one in its own units');
+}
+
+console.log('--- big drawings');
+{
+  const doc = Document.blank();
+  const f = doc.makeFrame('path', { x: 10, y: 10, w: 100, h: 100 }, { layer: doc.data.layers[0].id, gen: { type: 'halftone', seed: 1, params: { ...generatorDefaults('halftone'), cols: 40 } } });
+  doc.transaction('add', () => { doc.pages[0].frames.push(f); regenerate(f); });
+  const cmds = f.path.cmds;
+  doc.transaction('move', () => { f.x += 5; });
+  ok(doc.history.length === 2, 'an edit is recorded');
+  const live = doc.pages[0].frames.find(x => x.id === f.id);
+  ok(live.path.cmds === cmds, 'a move does not copy a drawing\u2019s commands');
+  doc.undo();
+  const back = doc.pages[0].frames.find(x => x.id === f.id);
+  ok(back.x === 10 && back.path.cmds === cmds, 'undo restores the position and keeps the drawing');
+  doc.redo();
+  ok(doc.pages[0].frames.find(x => x.id === f.id).x === 15, 'redo moves it again');
+  const n = doc.history.length;
+  doc.transaction('nothing', () => { f.x = f.x; });
+  ok(doc.history.length === n, 'an edit that changes nothing is not recorded');
+  doc.transaction('regenerate', () => { const g = doc.pages[0].frames.find(x => x.id === f.id); g.gen.params.cols = 20; regenerate(g); });
+  ok(doc.pages[0].frames.find(x => x.id === f.id).path.cmds !== cmds && (doc.undo(), doc.pages[0].frames.find(x => x.id === f.id).path.cmds === cmds), 'redrawing replaces the commands, and undo brings the old ones back');
+}
+{
+  const f = { id: 'p', type: 'path', x: 0, y: 0, w: 50, h: 50, props: {}, path: { cmds: [{ op: 'M', x: 0, y: 0 }], closed: false } };
+  f.path.cmds = [{ op: 'M', x: 0, y: 0 }, ...Array.from({ length: 80 }, (_, i) => ({ op: 'L', x: i, y: i % 7 }))];
+  const doc = Document.blank();
+  const g = doc.makeFrame('path', { x: 20, y: 20, w: 80, h: 10 }, { layer: doc.data.layers[0].id, path: f.path });
+  doc.transaction('add', () => doc.pages[0].frames.push(g));
+  const { source } = new TypstExporter(doc).export();
+  ok(source.split('\n').length > 10 && Math.max(...source.split('\n').map(l => l.length)) < 400, 'a long path is written a few segments to a line');
+  const back = parseTypstSource(source, { preserved: null });
+  const frames = back.data.pages.flatMap(pg => pg.frames || []);
+  const got = frames.find(x => x.type === 'path');
+  ok(!back.errors.length && got && got.path.cmds.length === f.path.cmds.length, 'and reads back as the same path');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

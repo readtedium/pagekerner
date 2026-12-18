@@ -48,6 +48,7 @@ export class Renderer {
     this.doc = doc;
     this.view = view;          // {zoom, panX, panY, spreadIndex, showGuides,...}
     this.layoutCache = new Map();
+    this.pathCache = new WeakMap();
     this.imageCache = new Map();
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
   }
@@ -270,29 +271,44 @@ export class Renderer {
     }
   }
 
+  /**
+   * The frame's outline as a Path2D. A drawn path can hold tens of thousands of commands (a halftone has
+   * nine thousand dots), so it is built once and replayed natively. Edits replace a path's command list
+   * rather than change it, so the list itself identifies the cached shape.
+   */
   pathFor(f) {
-    const ctx = this.ctx;
     const p = f.props;
-    ctx.beginPath();
-    if (f.type === 'ellipse') {
-      ctx.ellipse(f.x + f.w / 2, f.y + f.h / 2, Math.abs(f.w) / 2, Math.abs(f.h) / 2, 0, 0, Math.PI * 2);
-    } else if (f.type === 'polygon' && f.points?.length) {
-      f.points.forEach((pt, i) => i ? ctx.lineTo(f.x + pt.x, f.y + pt.y) : ctx.moveTo(f.x + pt.x, f.y + pt.y));
-      ctx.closePath();
-    } else if (f.type === 'path' && f.path?.cmds?.length) {
-      for (const c of f.path.cmds) {
-        if (c.op === 'M') ctx.moveTo(f.x + c.x, f.y + c.y);
-        else if (c.op === 'L') ctx.lineTo(f.x + c.x, f.y + c.y);
-        else if (c.op === 'C') ctx.bezierCurveTo(f.x + c.x1, f.y + c.y1, f.x + c.x2, f.y + c.y2, f.x + c.x, f.y + c.y);
-        else if (c.op === 'Q') ctx.quadraticCurveTo(f.x + c.x1, f.y + c.y1, f.x + c.x, f.y + c.y);
-        else if (c.op === 'Z') ctx.closePath();
+    if (f.type === 'path' && f.path?.cmds?.length) {
+      const cmds = f.path.cmds;
+      const hit = this.pathCache.get(cmds);
+      if (hit && hit.x === f.x && hit.y === f.y && hit.n === cmds.length) return hit.P;
+      // One SVG path string is parsed natively: far faster than a call per command (18 ms against 260 for a halftone).
+      const n = (v) => Math.round(v * 1000) / 1000;
+      const d = [];
+      for (const c of cmds) {
+        if (c.op === 'M') d.push(`M${n(f.x + c.x)} ${n(f.y + c.y)}`);
+        else if (c.op === 'L') d.push(`L${n(f.x + c.x)} ${n(f.y + c.y)}`);
+        else if (c.op === 'C') d.push(`C${n(f.x + c.x1)} ${n(f.y + c.y1)} ${n(f.x + c.x2)} ${n(f.y + c.y2)} ${n(f.x + c.x)} ${n(f.y + c.y)}`);
+        else if (c.op === 'Q') d.push(`Q${n(f.x + c.x1)} ${n(f.y + c.y1)} ${n(f.x + c.x)} ${n(f.y + c.y)}`);
+        else if (c.op === 'Z') d.push('Z');
       }
+      const P = new Path2D(d.join(''));
+      this.pathCache.set(cmds, { x: f.x, y: f.y, n: cmds.length, P });
+      return P;
+    }
+    const P = new Path2D();
+    if (f.type === 'ellipse') {
+      P.ellipse(f.x + f.w / 2, f.y + f.h / 2, Math.abs(f.w) / 2, Math.abs(f.h) / 2, 0, 0, Math.PI * 2);
+    } else if (f.type === 'polygon' && f.points?.length) {
+      f.points.forEach((pt, i) => i ? P.lineTo(f.x + pt.x, f.y + pt.y) : P.moveTo(f.x + pt.x, f.y + pt.y));
+      P.closePath();
     } else if (p.cornerRadius || p.corners) {
       const r = p.corners || { tl: p.cornerRadius, tr: p.cornerRadius, br: p.cornerRadius, bl: p.cornerRadius };
-      roundRect(ctx, f.x, f.y, f.w, f.h, r);
+      roundRect(P, f.x, f.y, f.w, f.h, r);
     } else {
-      ctx.rect(f.x, f.y, f.w, f.h);
+      P.rect(f.x, f.y, f.w, f.h);
     }
+    return P;
   }
 
   /** Display colour: applies press soft-proofing when enabled (chrome excluded). */
@@ -324,7 +340,7 @@ export class Renderer {
   paintShape(f) {
     const ctx = this.ctx;
     const p = f.props;
-    this.pathFor(f);
+    const P = this.pathFor(f);
     if (p.gradient) {
       ctx.save();
       ctx.fillStyle = makeGradient(this, ctx, f, p.gradient);
@@ -334,11 +350,11 @@ export class Renderer {
         const cx = f.x + f.w / 2, cy = f.y + f.h / 2, m = Math.max(f.w, f.h);
         ctx.translate(cx, cy); ctx.scale(f.w / m, f.h / m); ctx.translate(-cx, -cy);
       }
-      ctx.fill();
+      ctx.fill(P);
       ctx.restore();
     } else if (p.fill && p.fill.space !== 'none') {
       ctx.fillStyle = this.displayColor(p.fill, (p.fillOpacity ?? 1) * (p.opacity ?? 1));
-      ctx.fill();
+      ctx.fill(P);
     }
     if (p.stroke && p.stroke.space !== 'none' && p.strokeWeight > 0) {
       ctx.strokeStyle = this.displayColor(p.stroke, p.opacity ?? 1);
@@ -346,7 +362,7 @@ export class Renderer {
       ctx.lineCap = p.strokeCap || 'butt';
       ctx.lineJoin = p.strokeJoin || 'miter';
       ctx.setLineDash(dashPattern(p.dash, p.strokeWeight));
-      ctx.stroke();
+      ctx.stroke(P);
       ctx.setLineDash([]);
     }
   }
@@ -426,8 +442,7 @@ export class Renderer {
     }
     if (!img.complete || !img.naturalWidth) return;
     ctx.save();
-    this.pathFor(f);
-    ctx.clip();
+    ctx.clip(this.pathFor(f));
     const fit = ip.fit || 'contain';
     const ar = img.naturalWidth / img.naturalHeight;
     let dw = f.w, dh = f.h;
@@ -511,7 +526,7 @@ export class Renderer {
     const layout = this.layoutFor(f, pl);
     if (!layout) return;
     ctx.save();
-    if (tf.clipToFrame !== false) { this.pathFor(f); ctx.clip(); }
+    if (tf.clipToFrame !== false) ctx.clip(this.pathFor(f));
 
     // Column rules.
     if (tf.columns > 1 && tf.columnRule) {

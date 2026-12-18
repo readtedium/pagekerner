@@ -562,7 +562,9 @@ export class TypstExporter {
       }
     }
     const paint = this.shapePaint(f, {});
-    return `#curve(${parts.join(', ')}${paint.length ? ', ' + paint.join(', ') : ''})`;
+    // Browsers lay out a line of a million characters very slowly, so a long path is set a few segments to a line.
+    const body = parts.length > 24 ? '\n  ' + parts.map((s, i) => s + (i % 6 === 5 || s === 'curve.close()' ? ',\n  ' : ', ')).join('').replace(/,\s*$/, '') + '\n' : parts.join(', ');
+    return `#curve(${body}${paint.length ? ', ' + paint.join(', ') : ''})`;
   }
 
   lineFrame(f, page, off) {

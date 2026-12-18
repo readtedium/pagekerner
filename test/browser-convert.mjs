@@ -55,6 +55,20 @@ const exported = await page.evaluate(() => window.app.buildExport().source);
 ok(exported.includes('luma(100)') && exported.includes("DON’T"), 'greys and curly quotes survive export');
 ok(await page.evaluate(async () => (await window.app.compileCode(window.app.buildExport().source, new Map())).warnings.length === 0), 'the exported layout compiles without warnings');
 
+// A screen of thousands of dots must not make every redraw or edit heavy (it once took 250 ms a draw, 1.3 s an edit).
+const speed = await page.evaluate(async () => {
+  const a = window.app, r = a.renderer, t = (f, n) => { const s = performance.now(); for (let i = 0; i < n; i++) f(); return (performance.now() - s) / n; };
+  await a.insertGenerator('halftone'); a.setGenerator('cols', 150);
+  a.fitSpread(); r.draw({});
+  const draw = t(() => r.draw({}), 5);
+  const f = a.doc.pages[0].frames.flatMap(x => x.children || [x]).find(x => x.type === 'text');
+  const edit = t(() => a.doc.transaction('nudge', () => { f.x += 1; }), 3);
+  const undo = t(() => a.undo(), 3);
+  a.undo(); a.undo();                                    // the setting and the insert, leaving the document as it was
+  const pts = (() => { let n = 0; const w = fs => { for (const x of fs) { n += x.path?.cmds.length || 0; w(x.children || []); } }; w(a.doc.pages[0].frames); return n; })();
+  return { draw, edit, undo, pts, w: r.canvas.width };
+});
+ok(speed.draw < 60 && speed.edit < 150 && speed.undo < 150, `drawing, editing and undo stay quick with thousands of dots (${Math.round(speed.draw)} / ${Math.round(speed.edit)} / ${Math.round(speed.undo)} ms)`);
 await page.evaluate(() => window.app.undo());
 ok(await page.evaluate(() => !window.app.doc.data.sourceCode), 'Undo brings back the document that was there before');
 await page.evaluate(() => window.app.redo());

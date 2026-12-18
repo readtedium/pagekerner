@@ -112,6 +112,34 @@ export function defaultImageProps() {
 
 let _blankSeq = 0;
 
+/**
+ * A copy of the document for the undo history. A drawn path (a halftone has tens of thousands of commands)
+ * is only ever replaced, never changed in place, so snapshots share it instead of copying it: an edit then
+ * costs the size of what changed, and the history holds one copy of a path however many steps mention it.
+ */
+function snapshot(v, key) {
+  if (Array.isArray(v)) return key === 'cmds' ? v : v.map(x => snapshot(x));
+  if (v && typeof v === 'object') {
+    const proto = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) return structuredClone(v);
+    if (key === 'map' && Array.isArray(v.data)) return v;                       // a generator's tone map
+    const o = {};
+    for (const k in v) o[k] = snapshot(v[k], k);
+    return o;
+  }
+  return v;
+}
+
+/** Same data, ignoring keys that are undefined (as JSON does), without walking anything the two share. */
+function sameData(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return a !== a && b !== b;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => sameData(x, b[i]));
+  for (const k in a) if (a[k] !== undefined && !sameData(a[k], b[k])) return false;
+  for (const k in b) if (b[k] !== undefined && a[k] === undefined) return false;
+  return true;
+}
+
 export class Document extends Emitter {
   constructor(data) {
     super();
@@ -200,7 +228,7 @@ export class Document extends Emitter {
   /** Wrap mutations in one undo step. Nested calls join the outer transaction. */
   transaction(label, fn) {
     if (this._txn) { fn(); return; }
-    const before = clone(this.data);
+    const before = snapshot(this.data);
     this._txn = { label, before };
     try {
       fn();
@@ -208,8 +236,8 @@ export class Document extends Emitter {
       this.data = before; this._txn = null; throw e;
     }
     const t = this._txn; this._txn = null;
-    if (JSON.stringify(before) !== JSON.stringify(this.data)) {
-      this.history.push({ label: t.label, before, after: clone(this.data) });
+    if (!sameData(before, this.data)) {
+      this.history.push({ label: t.label, before, after: snapshot(this.data) });
       if (this.history.length > 120) this.history.shift();
       this.future.length = 0;
       this.emit('change', { label: t.label });
@@ -223,7 +251,7 @@ export class Document extends Emitter {
   commitTransient(label, before) {
     if (this._silent) return;
     if (JSON.stringify(before) === JSON.stringify(this.data)) return;
-    this.history.push({ label, before, after: clone(this.data) });
+    this.history.push({ label, before, after: snapshot(this.data) });
     if (this.history.length > 120) this.history.shift();
     this.future.length = 0;
     this.emit('change', { label });
